@@ -7,10 +7,13 @@ from collections.abc import AsyncIterator, Iterator
 from urllib.parse import urlsplit, urlunsplit
 
 import asyncpg
+import httpx
 import pytest
 
 from chaospay import db
+from chaospay.api.app import create_app
 from chaospay.config import Settings
+from tests.servers import serve
 
 OWNER_URL = os.environ.get(
     "CHAOSPAY_TEST_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/postgres"
@@ -80,3 +83,28 @@ async def owner_conn(database: tuple[str, str]) -> AsyncIterator[db.Connection]:
         yield conn
     finally:
         await conn.close()
+
+
+@pytest.fixture
+def api_url(settings: Settings) -> Iterator[str]:
+    with serve(create_app(settings)) as url:
+        yield url
+
+
+@pytest.fixture
+async def admin(api_url: str) -> AsyncIterator[httpx.AsyncClient]:
+    headers = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
+    async with httpx.AsyncClient(base_url=api_url, headers=headers, timeout=30) as client:
+        yield client
+
+
+@pytest.fixture
+async def shop(api_url: str, admin: httpx.AsyncClient) -> AsyncIterator[httpx.AsyncClient]:
+    """A client signed in as a brand-new merchant."""
+    created = (await admin.post("/admin/merchants", json={"name": "shop"})).json()
+    headers = {"Authorization": f"Bearer {created['api_key']}"}
+    limits = httpx.Limits(max_connections=200)
+    async with httpx.AsyncClient(
+        base_url=api_url, headers=headers, timeout=30, limits=limits
+    ) as client:
+        yield client
