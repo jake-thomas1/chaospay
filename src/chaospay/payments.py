@@ -2,7 +2,8 @@
 
 Each function must run inside a database transaction owned by the caller. The
 payment row is locked first, so concurrent requests for one payment run one at a
-time, and the state change and its ledger posting commit or roll back together.
+time, and the state change, its ledger posting and its outbox event commit or roll
+back together.
 """
 
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
-from chaospay import ledger
+from chaospay import ledger, outbox
 from chaospay.db import Connection
 from chaospay.errors import NotFoundError
 from chaospay.state_machine import Action, Status, after_refund, check_action
@@ -85,7 +86,9 @@ async def create(
         payment_method,
     )
     assert row is not None  # noqa: S101  # INSERT ... RETURNING always yields a row
-    return Payment.from_row(row)
+    payment = Payment.from_row(row)
+    await _emit(conn, payment, "payment.created")
+    return payment
 
 
 async def get(conn: Connection, merchant_id: UUID, payment_id: UUID) -> Payment:
@@ -115,7 +118,9 @@ async def authorise(conn: Connection, merchant_id: UUID, payment_id: UUID) -> Pa
     payment = await _lock(conn, merchant_id, payment_id)
     check_action(payment.status, Action.AUTHORISE)
     if payment.payment_method == METHOD_DECLINED:
-        return await _update(conn, payment, status=Status.DECLINED)
+        declined = await _update(conn, payment, status=Status.DECLINED)
+        await _emit(conn, declined, "payment.declined")
+        return declined
     await ledger.post(
         conn,
         kind="authorise",
@@ -124,7 +129,9 @@ async def authorise(conn: Connection, merchant_id: UUID, payment_id: UUID) -> Pa
         amount=payment.amount,
         currency=payment.currency,
     )
-    return await _update(conn, payment, status=Status.AUTHORISED)
+    authorised = await _update(conn, payment, status=Status.AUTHORISED)
+    await _emit(conn, authorised, "payment.authorised")
+    return authorised
 
 
 async def capture(conn: Connection, merchant_id: UUID, payment_id: UUID) -> Payment:
@@ -138,7 +145,9 @@ async def capture(conn: Connection, merchant_id: UUID, payment_id: UUID) -> Paym
         amount=payment.amount,
         currency=payment.currency,
     )
-    return await _update(conn, payment, status=Status.CAPTURED, captured=payment.amount)
+    captured = await _update(conn, payment, status=Status.CAPTURED, captured=payment.amount)
+    await _emit(conn, captured, "payment.captured")
+    return captured
 
 
 async def refund(
@@ -172,7 +181,19 @@ async def refund(
         refund_id=refund_id,
     )
     updated = await _update(conn, payment, status=status, refunded=payment.refunded_amount + amount)
+    await _emit(conn, updated, "payment.refunded", refund={"id": str(refund_id), "amount": amount})
     return updated, refund_id
+
+
+async def _emit(conn: Connection, payment: Payment, event_type: str, **extra: Any) -> None:
+    await outbox.emit(
+        conn,
+        event_type=event_type,
+        merchant_id=payment.merchant_id,
+        payment_id=payment.id,
+        payment_version=payment.version,
+        data={"payment": payment.to_json(), **extra},
+    )
 
 
 async def _lock(conn: Connection, merchant_id: UUID, payment_id: UUID) -> Payment:

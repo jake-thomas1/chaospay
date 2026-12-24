@@ -6,7 +6,7 @@ import sys
 
 import uvicorn
 
-from chaospay import db
+from chaospay import db, worker
 from chaospay.config import get_settings
 from chaospay.logs import configure_logging
 
@@ -33,6 +33,11 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _work(_: argparse.Namespace) -> int:
+    asyncio.run(worker.run_forever(get_settings()))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="chaospay", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -45,6 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--workers", type=int, default=1)
     serve.set_defaults(run=_serve)
+
+    work = commands.add_parser("worker", help="deliver webhooks")
+    work.set_defaults(run=_work)
     return parser
 
 

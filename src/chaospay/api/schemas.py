@@ -59,3 +59,4 @@ class EmptyBody(Body):
 
 class CreateMerchantBody(Body):
     name: Annotated[str, Field(min_length=1, max_length=100), AfterValidator(reject_card_numbers)]
+    webhook_url: str | None = None

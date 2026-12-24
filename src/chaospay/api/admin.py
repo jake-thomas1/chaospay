@@ -1,12 +1,12 @@
 """Operator API, protected by the admin token."""
 
-from typing import Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
-from chaospay import ledger, merchants
-from chaospay.api.deps import get_pool, require_admin
+from chaospay import egress, ledger, merchants, outbox, webhook_log
+from chaospay.api.deps import get_app_settings, get_pool, require_admin
 from chaospay.api.schemas import CreateMerchantBody
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -14,8 +14,10 @@ router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(requir
 
 @router.post("/merchants", status_code=201)
 async def create_merchant(request: Request, body: CreateMerchantBody) -> dict[str, Any]:
+    if body.webhook_url is not None:
+        egress.check_url(body.webhook_url, get_app_settings(request).webhook_allowed_hosts)
     async with get_pool(request).acquire() as conn, conn.transaction():
-        created = await merchants.create(conn, name=body.name)
+        created = await merchants.create(conn, name=body.name, webhook_url=body.webhook_url)
     return {
         "id": str(created.id),
         "name": created.name,
@@ -35,3 +37,26 @@ async def check_ledger(request: Request, merchant_id: UUID | None = None) -> dic
         "unbalanced_transactions": [str(i) for i in result.unbalanced_transactions],
         "mismatched_payments": [str(i) for i in result.mismatched_payments],
     }
+
+
+@router.get("/webhooks/deliveries")
+async def list_deliveries(
+    request: Request,
+    status: Literal["pending", "in_flight", "delivered", "dead", "lost"] | None = None,
+    merchant_id: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> dict[str, Any]:
+    """List deliveries, newest first. ``status=dead`` is the dead-letter list."""
+    async with get_pool(request).acquire() as conn:
+        found = await webhook_log.list_deliveries(
+            conn, status=status, merchant_id=merchant_id, limit=limit
+        )
+    return {"data": found}
+
+
+@router.post("/webhooks/deliveries/{delivery_id}/replay", status_code=201)
+async def replay_delivery(request: Request, delivery_id: UUID) -> dict[str, str]:
+    max_attempts = get_app_settings(request).webhook_max_attempts
+    async with get_pool(request).acquire() as conn, conn.transaction():
+        new_id = await outbox.replay(conn, delivery_id, max_attempts=max_attempts)
+    return {"id": str(new_id), "replay_of": str(delivery_id)}
