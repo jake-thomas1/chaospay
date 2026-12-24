@@ -13,7 +13,7 @@ import httpx
 import pytest
 from starlette.responses import Response
 
-from chaospay import signing
+from chaospay import payments, signing
 from chaospay.config import Settings
 from chaospay.db import Pool
 from chaospay.worker import Worker
@@ -257,10 +257,12 @@ async def test_many_workers_never_send_the_same_delivery_twice(
     received, url = receiver
     merchant = await _merchant(admin, url)
     await _pay(api_url, merchant, count=60)
+    # Generous limits, so that a repeat could only come from two workers sharing a delivery.
+    patient = settings.model_copy(update={"webhook_timeout_s": 20, "worker_lease_s": 40})
     async with (
-        running_worker(pool, settings),
-        running_worker(pool, settings),
-        running_worker(pool, settings),
+        running_worker(pool, patient),
+        running_worker(pool, patient),
+        running_worker(pool, patient),
     ):
         await _until_status(admin, merchant, "delivered", count=60)
     counts = received.counts()
@@ -360,3 +362,29 @@ async def _pay_or_none(api_url: str, merchant: dict[str, Any]) -> str | None:
         return (await _pay(api_url, merchant))[0]
     except (httpx.HTTPError, KeyError):
         return None
+
+
+async def test_events_of_one_payment_arrive_in_order_across_many_workers(
+    pool: Pool,
+    settings: Settings,
+    api_url: str,
+    admin: httpx.AsyncClient,
+    receiver: tuple[Receiver, str],
+) -> None:
+    received, url = receiver
+    merchant = await _merchant(admin, url)
+    payment_ids = await _pay(api_url, merchant, count=20)
+    async with pool.acquire() as conn:
+        for payment_id in payment_ids:
+            async with conn.transaction():
+                await payments.authorise(conn, UUID(merchant["id"]), UUID(payment_id))
+                await payments.capture(conn, UUID(merchant["id"]), UUID(payment_id))
+                await payments.refund(conn, UUID(merchant["id"]), UUID(payment_id))
+    patient = settings.model_copy(update={"webhook_timeout_s": 20, "worker_lease_s": 40})
+    async with running_worker(pool, patient), running_worker(pool, patient):
+        await _until_status(admin, merchant, "delivered", count=80)
+    versions: dict[str, list[int]] = {}
+    for item in received.received:
+        payment = json.loads(item.body)["data"]["payment"]
+        versions.setdefault(payment["id"], []).append(payment["version"])
+    assert list(versions.values()) == [[1, 2, 3, 4]] * 20

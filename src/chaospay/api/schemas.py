@@ -1,7 +1,8 @@
 """Request bodies. Unknown fields, floats and anything card-like are rejected."""
 
 import re
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
+from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, model_validator
 
@@ -100,3 +101,19 @@ class ReconcileBody(Body):
         if len({order.order_reference for order in self.orders}) != len(self.orders):
             raise ValueError("each order_reference may appear only once")
         return self
+
+
+class CreateSuiteBody(Body):
+    shop_name: Annotated[str, Field(min_length=1, max_length=100)]
+    seed: Annotated[StrictInt, Field(ge=0, lt=2**63)]
+
+
+class SuiteResultBody(Body):
+    scenario: Annotated[str, Field(min_length=1, max_length=100)]
+    merchant_id: UUID
+    verdict: Literal["passed", "failed", "error"]
+    report: dict[str, Any]
+
+
+class FinishSuiteBody(Body):
+    status: Literal["passed", "failed", "error"]

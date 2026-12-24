@@ -2,22 +2,31 @@
 
 import argparse
 import asyncio
+import csv
+import os
 import sys
+from pathlib import Path
 
+import httpx
 import uvicorn
 
 from chaospay import db, worker
 from chaospay.config import get_settings
 from chaospay.logs import configure_logging
+from chaospay.runner import report
+from chaospay.runner.suite import ALL_SCENARIOS, Options, RunnerError, run_suite
+
+EXIT_OK, EXIT_PROBLEMS, EXIT_ERROR = 0, 1, 2
 
 
 def _migrate(_: argparse.Namespace) -> int:
     settings = get_settings()
+    configure_logging(settings.log_level)
     app_url = settings.database_url.get_secret_value()
     owner = settings.migration_database_url
     applied = asyncio.run(db.migrate(owner.get_secret_value() if owner else app_url, app_url))
     print(f"applied {len(applied)} migration(s)")
-    return 0
+    return EXIT_OK
 
 
 def _serve(args: argparse.Namespace) -> int:
@@ -30,17 +39,89 @@ def _serve(args: argparse.Namespace) -> int:
         access_log=False,  # RequestContextMiddleware writes structured access logs
         log_config=None,
     )
-    return 0
+    return EXIT_OK
 
 
 def _work(_: argparse.Namespace) -> int:
-    asyncio.run(worker.run_forever(get_settings()))
-    return 0
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    asyncio.run(worker.run_forever(settings))
+    return EXIT_OK
+
+
+def _required_env(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RunnerError(f"set the {name} environment variable")
+    return value
+
+
+def _test(args: argparse.Namespace) -> int:
+    configure_logging(os.environ.get("CHAOSPAY_LOG_LEVEL", "WARNING"))
+    options = Options(
+        gateway_url=args.gateway_url,
+        admin_token=_required_env("CHAOSPAY_ADMIN_TOKEN"),
+        shop_url=args.shop_url,
+        webhook_base_url=args.webhook_base_url or args.shop_url,
+        shop_name=args.name,
+        seed=args.seed,
+        orders=args.orders,
+    )
+    print(f"Testing {options.shop_name} at {options.shop_url} with seed {options.seed}\n")
+    suite = asyncio.run(
+        run_suite(
+            options,
+            tuple(args.scenario or ALL_SCENARIOS),
+            on_result=lambda result: print(report.line(result), flush=True),
+        )
+    )
+    print(f"\n{report.summary(suite)}")
+    print(f"Report: {options.gateway_url.rstrip('/')}/runs/{suite.id}")
+    for path, render in ((args.json, report.to_json), (args.junit, report.to_junit)):
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(render(suite), encoding="utf-8")
+    return suite.exit_code
+
+
+def _reconcile(args: argparse.Namespace) -> int:
+    with args.orders.open(newline="", encoding="utf-8-sig") as file:
+        try:
+            orders = [
+                {
+                    "order_reference": row["order_reference"],
+                    "amount": int(row["amount"]),
+                    "currency": row["currency"],
+                    "amount_paid": int(row["amount_paid"]),
+                    "amount_refunded": int(row.get("amount_refunded") or 0),
+                }
+                for row in csv.DictReader(file)
+            ]
+        except (KeyError, TypeError, ValueError) as error:
+            raise RunnerError(f"{args.orders} is not a valid orders file: {error!r}") from error
+    headers = {"Authorization": f"Bearer {_required_env('CHAOSPAY_API_KEY')}"}
+    url = args.gateway_url.rstrip("/") + "/v1/reconcile"
+    response = httpx.post(url, json={"orders": orders}, headers=headers, timeout=60)
+    if not response.is_success:
+        raise RunnerError(f"{url} answered {response.status_code}: {response.text[:500]}")
+    result = response.json()
+    for finding in result["findings"]:
+        print(f"{finding['order_reference']}: {finding['problem']} - {finding['explanation']}")
+    print(f"{result['orders_checked']} orders checked, {len(result['findings'])} problem(s)")
+    return EXIT_OK if result["ok"] else EXIT_PROBLEMS
+
+
+def _count(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 900:
+        raise argparse.ArgumentTypeError("must be between 1 and 900")
+    return number
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="chaospay", description=__doc__)
+    parser = argparse.ArgumentParser(prog="chaospay", description="A payment gateway for testing.")
     commands = parser.add_subparsers(dest="command", required=True)
+    gateway = os.environ.get("CHAOSPAY_URL", "http://127.0.0.1:8000")
 
     migrate = commands.add_parser("migrate", help="apply database migrations")
     migrate.set_defaults(run=_migrate)
@@ -53,14 +134,39 @@ def build_parser() -> argparse.ArgumentParser:
 
     work = commands.add_parser("worker", help="deliver webhooks")
     work.set_defaults(run=_work)
+
+    test = commands.add_parser(
+        "test",
+        help="put a shop through every failure scenario",
+        epilog="Exit codes: 0 all passed, 1 the shop has a bug, 2 the test could not be judged.",
+    )
+    test.add_argument("--shop-url", required=True)
+    test.add_argument("--webhook-base-url", help="shop address as seen by the ChaosPay worker")
+    test.add_argument("--gateway-url", default=gateway)
+    test.add_argument("--name", default="shop", help="label for the report")
+    test.add_argument("--seed", type=int, default=1, help="same seed, same faults")
+    test.add_argument("--orders", type=_count, default=10, help="orders per scenario")
+    test.add_argument("--scenario", action="append", choices=ALL_SCENARIOS, help="repeatable")
+    test.add_argument("--json", type=Path, help="write the report as JSON")
+    test.add_argument("--junit", type=Path, help="write the report as JUnit XML")
+    test.set_defaults(run=_test)
+
+    reconcile = commands.add_parser(
+        "reconcile", help="compare a CSV of a shop's orders with the ledger"
+    )
+    reconcile.add_argument("--orders", type=Path, required=True)
+    reconcile.add_argument("--gateway-url", default=gateway)
+    reconcile.set_defaults(run=_reconcile)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.command != "serve":  # the app factory configures logging for `serve`
-        configure_logging(get_settings().log_level)
-    result: int = args.run(args)
+    try:
+        result: int = args.run(args)
+    except (RunnerError, db.MigrationError, httpx.TransportError, OSError) as error:
+        print(f"error: {error or repr(error)}", file=sys.stderr)
+        return EXIT_ERROR
     return result
 
 

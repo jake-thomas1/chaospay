@@ -25,6 +25,8 @@ class PlannedDelivery:
     status: str = "pending"
     delay_ms: int = 0
     hold_ms: int | None = None
+    # Whether later events of the same payment must wait for this one's first attempt.
+    in_sequence: bool = False
 
 
 def plan_deliveries(fault: Fault | None, profile: Profile) -> list[PlannedDelivery]:
@@ -32,7 +34,7 @@ def plan_deliveries(fault: Fault | None, profile: Profile) -> list[PlannedDelive
     match fault:
         case Fault.DUPLICATE:
             # Both are due at once: the harder case, because the copies can overlap.
-            return [PlannedDelivery(), PlannedDelivery(reason="duplicate")]
+            return [PlannedDelivery(in_sequence=True), PlannedDelivery(reason="duplicate")]
         case Fault.LATE:
             return [PlannedDelivery(delay_ms=profile.late_ms)]
         case Fault.OUT_OF_ORDER:
@@ -41,7 +43,7 @@ def plan_deliveries(fault: Fault | None, profile: Profile) -> list[PlannedDelive
             # Kept as a row, so the dashboard can show it and an operator can replay it.
             return [PlannedDelivery(status="lost")]
         case _:
-            return [PlannedDelivery()]
+            return [PlannedDelivery(in_sequence=True)]
 
 
 async def emit(
@@ -89,6 +91,8 @@ async def dispatch(pool: Pool, *, batch_size: int, max_attempts: int) -> int:
                 LIMIT $1 FOR UPDATE OF e SKIP LOCKED""",
             batch_size,
         )
+        faults: list[tuple[Any, ...]] = []
+        deliveries: list[tuple[Any, ...]] = []
         for event in events:
             if event["webhook_url"] is None:
                 continue
@@ -101,22 +105,13 @@ async def dispatch(pool: Pool, *, batch_size: int, max_attempts: int) -> int:
                 version=event["payment_version"],
             )
             if fault is not None:
-                await chaos.record(
-                    conn,
-                    merchant_id=event["merchant_id"],
-                    order_reference=event["order_reference"],
-                    fault=fault,
-                    target=f"{event['type']} payment {event['order_attempt']}"
-                    f" version {event['payment_version']}",
+                target = (
+                    f"{event['type']} payment {event['order_attempt']}"
+                    f" version {event['payment_version']}"
                 )
-            for planned in plan_deliveries(fault, profile):
-                await conn.execute(
-                    """INSERT INTO webhook_deliveries
-                           (id, event_id, merchant_id, url, reason, max_attempts, status,
-                            next_attempt_at, held_until, completed_at)
-                       VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp() + $8::interval,
-                               clock_timestamp() + $9::interval,
-                               CASE WHEN $7 = 'lost' THEN clock_timestamp() END)""",
+                faults.append((event["merchant_id"], event["order_reference"], fault.value, target))
+            deliveries += [
+                (
                     uuid4(),
                     event["id"],
                     event["merchant_id"],
@@ -126,7 +121,21 @@ async def dispatch(pool: Pool, *, batch_size: int, max_attempts: int) -> int:
                     planned.status,
                     timedelta(milliseconds=planned.delay_ms),
                     None if planned.hold_ms is None else timedelta(milliseconds=planned.hold_ms),
+                    planned.in_sequence,
                 )
+                for planned in plan_deliveries(fault, profile)
+            ]
+        # executemany pipelines the rows, so a batch costs a few round trips, not one per row.
+        await chaos.record_many(conn, faults)
+        await conn.executemany(
+            """INSERT INTO webhook_deliveries
+                   (id, event_id, merchant_id, url, reason, max_attempts, status,
+                    next_attempt_at, held_until, completed_at, in_sequence)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp() + $8::interval,
+                       clock_timestamp() + $9::interval,
+                       CASE WHEN $7 = 'lost' THEN clock_timestamp() END, $10)""",
+            deliveries,
+        )
         await conn.execute(
             "UPDATE outbox_events SET dispatched_at = clock_timestamp() WHERE id = ANY($1::uuid[])",
             [event["id"] for event in events],

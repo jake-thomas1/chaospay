@@ -76,10 +76,20 @@ class Worker:
     async def run(self, stop: asyncio.Event) -> None:
         """Work until ``stop`` is set, then finish the deliveries already started."""
         running: set[asyncio.Task[None]] = set()
+        # Set when a delivery ends, because that can make the payment's next event due.
+        wake = asyncio.Event()
+
+        def finished(task: asyncio.Task[None]) -> None:
+            running.discard(task)
+            wake.set()
+
+        stop_wait = asyncio.create_task(stop.wait())
+        stop_wait.add_done_callback(lambda _: wake.set())
         next_purge = time.monotonic()
         log.info("worker_started")
         while not stop.is_set():
             busy = False
+            wake.clear()
             try:
                 if time.monotonic() >= next_purge:
                     await self._purge()
@@ -90,17 +100,18 @@ class Worker:
                     for claim in await self.claim(free):
                         task = asyncio.create_task(self._deliver_safely(claim))
                         running.add(task)
-                        task.add_done_callback(running.discard)
+                        task.add_done_callback(finished)
                         busy = True
             except Exception as error:  # a database outage must not end the worker
                 log.error("worker_cycle_failed", error=repr(error))  # noqa: TRY400
-            if not busy:
+            if not busy and not stop.is_set():
                 try:
-                    await asyncio.wait_for(stop.wait(), self._settings.worker_poll_interval_s)
+                    await asyncio.wait_for(wake.wait(), self._settings.worker_poll_interval_s)
                 except TimeoutError:
                     continue
         if running:
             await asyncio.gather(*running)
+        stop_wait.cancel()
         log.info("worker_stopped")
 
     async def _purge(self) -> None:
@@ -165,6 +176,18 @@ class Worker:
                                     WHERE later.payment_id = e.payment_id
                                       AND later.payment_version > e.payment_version
                                       AND sent.status = 'delivered'))
+                          -- Everything else goes out in event order: wait until each earlier
+                          -- event has been tried once. Later retries do not hold others up.
+                          AND NOT EXISTS (
+                              SELECT 1
+                                FROM outbox_events earlier
+                                LEFT JOIN webhook_deliveries first
+                                       ON first.event_id = earlier.id AND first.in_sequence
+                               WHERE earlier.payment_id = e.payment_id
+                                 AND earlier.payment_version < e.payment_version
+                                 AND (earlier.dispatched_at IS NULL
+                                      OR (first.status = 'pending' AND first.attempt_count = 0)
+                                      OR (first.status = 'in_flight' AND first.attempt_count = 1)))
                         ORDER BY d.next_attempt_at LIMIT $1 FOR UPDATE OF d SKIP LOCKED
                    ), leased AS (
                        UPDATE webhook_deliveries d

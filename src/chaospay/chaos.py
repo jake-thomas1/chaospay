@@ -9,7 +9,7 @@ behaviour always produce the same faults.
 import hashlib
 import json
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Any, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -48,7 +48,7 @@ class Profile(BaseModel):
 
     # Longer than the client's own timeout, so the client gives up first.
     hang_ms: Annotated[int, Field(ge=0, le=60_000)] = 2_000
-    late_ms: Annotated[int, Field(ge=0, le=600_000)] = 3_000
+    late_ms: Annotated[int, Field(ge=0, le=600_000)] = 4_000
     hold_ms: Annotated[int, Field(ge=0, le=600_000)] = 3_000
     # After this many tries of one operation it works, so a correct client can finish.
     max_faulty_attempts: Annotated[int, Field(ge=1, le=100)] = 2
@@ -133,14 +133,10 @@ async def count_attempt(conn: Connection, merchant_id: UUID, scope: str) -> int:
     return count
 
 
-async def record(
-    conn: Connection, *, merchant_id: UUID, order_reference: str, fault: Fault, target: str
-) -> None:
-    await conn.execute(
+async def record_many(conn: Connection, faults: list[tuple[Any, ...]]) -> None:
+    """Log injected faults, given as (merchant id, order reference, fault, target) rows."""
+    await conn.executemany(
         """INSERT INTO chaos_log (merchant_id, order_reference, fault, target)
            VALUES ($1, $2, $3, $4)""",
-        merchant_id,
-        order_reference,
-        fault.value,
-        target,
+        faults,
     )

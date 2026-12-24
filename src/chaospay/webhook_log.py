@@ -35,3 +35,17 @@ async def list_deliveries(
         limit,
     )
     return [dict(row) for row in rows]
+
+
+async def summary(conn: Connection, merchant_id: UUID) -> dict[str, int]:
+    row = await conn.fetchrow(
+        """SELECT (SELECT count(*) FROM outbox_events
+                    WHERE merchant_id = $1 AND dispatched_at IS NULL) AS undispatched,
+                  count(*) FILTER (WHERE status IN ('pending', 'in_flight')) AS open,
+                  count(*) FILTER (WHERE status = 'delivered') AS delivered,
+                  count(*) FILTER (WHERE status = 'dead') AS dead,
+                  count(*) FILTER (WHERE status = 'lost') AS lost
+             FROM webhook_deliveries WHERE merchant_id = $1""",
+        merchant_id,
+    )
+    return dict(row) if row else {}

@@ -83,13 +83,8 @@ async def _choose_fault(
             attempt=attempt,
         )
         if fault is not None:
-            await chaos.record(
-                conn,
-                merchant_id=merchant.id,
-                order_reference=order_reference,
-                fault=fault,
-                target=f"{operation} attempt {attempt}",
-            )
+            target = f"{operation} attempt {attempt}"
+            await chaos.record_many(conn, [(merchant.id, order_reference, fault.value, target)])
     return fault
 
 
