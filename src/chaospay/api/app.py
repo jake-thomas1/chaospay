@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from chaospay import __version__, db
-from chaospay.api import admin, payments
+from chaospay.api import admin, payments, reconcile
 from chaospay.api.middleware import BodyLimitMiddleware, RequestContextMiddleware
 from chaospay.config import Settings, get_settings
 from chaospay.errors import DomainError
@@ -91,5 +91,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ready"}
 
     app.include_router(payments.router)
+    app.include_router(reconcile.router)
     app.include_router(admin.router)
     return app

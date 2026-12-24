@@ -153,9 +153,19 @@ class Worker:
         async with self._pool.acquire() as conn, conn.transaction():
             rows = await conn.fetch(
                 """WITH due AS (
-                       SELECT id FROM webhook_deliveries
-                        WHERE status = 'pending' AND next_attempt_at <= clock_timestamp()
-                        ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED
+                       SELECT d.id
+                         FROM webhook_deliveries d JOIN outbox_events e ON e.id = d.event_id
+                        WHERE d.status = 'pending' AND d.next_attempt_at <= clock_timestamp()
+                          -- Out-of-order events wait for a later event of the same payment.
+                          AND (d.held_until IS NULL OR d.held_until <= clock_timestamp()
+                               OR EXISTS (
+                                   SELECT 1
+                                     FROM outbox_events later
+                                     JOIN webhook_deliveries sent ON sent.event_id = later.id
+                                    WHERE later.payment_id = e.payment_id
+                                      AND later.payment_version > e.payment_version
+                                      AND sent.status = 'delivered'))
+                        ORDER BY d.next_attempt_at LIMIT $1 FOR UPDATE OF d SKIP LOCKED
                    ), leased AS (
                        UPDATE webhook_deliveries d
                           SET status = 'in_flight', attempt_count = attempt_count + 1,

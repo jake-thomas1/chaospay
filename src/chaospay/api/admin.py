@@ -17,7 +17,13 @@ async def create_merchant(request: Request, body: CreateMerchantBody) -> dict[st
     if body.webhook_url is not None:
         egress.check_url(body.webhook_url, get_app_settings(request).webhook_allowed_hosts)
     async with get_pool(request).acquire() as conn, conn.transaction():
-        created = await merchants.create(conn, name=body.name, webhook_url=body.webhook_url)
+        created = await merchants.create(
+            conn,
+            name=body.name,
+            webhook_url=body.webhook_url,
+            chaos=body.profile,
+            chaos_seed=body.seed,
+        )
     return {
         "id": str(created.id),
         "name": created.name,
@@ -37,6 +43,18 @@ async def check_ledger(request: Request, merchant_id: UUID | None = None) -> dic
         "unbalanced_transactions": [str(i) for i in result.unbalanced_transactions],
         "mismatched_payments": [str(i) for i in result.mismatched_payments],
     }
+
+
+@router.get("/chaos/log")
+async def chaos_log(request: Request, merchant_id: UUID) -> dict[str, Any]:
+    """Every fault injected for one merchant, in an order that does not depend on timing."""
+    async with get_pool(request).acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT order_reference, fault, target, created_at FROM chaos_log
+                WHERE merchant_id = $1 ORDER BY order_reference, target, fault""",
+            merchant_id,
+        )
+    return {"data": [dict(row) for row in rows]}
 
 
 @router.get("/webhooks/deliveries")
