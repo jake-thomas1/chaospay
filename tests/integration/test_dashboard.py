@@ -96,7 +96,9 @@ async def test_replay_button_needs_its_form_token(
                RETURNING id""",
             payment.id,
         )
-    assert (await browser.post(f"/webhooks/{delivery}/replay")).status_code == 403
+    refused = await browser.post(f"/webhooks/{delivery}/replay")
+    assert refused.status_code == 403
+    assert "expired" in refused.text
     page = (await browser.get("/webhooks", params={"status": "dead"})).text
     found = re.search(r'name="csrf" value="([0-9a-f]+)"', page)
     assert found is not None
@@ -136,10 +138,13 @@ async def test_run_report_and_html_escaping(browser: httpx.AsyncClient, pool: Po
 
 
 async def test_unknown_pages_and_security_headers(browser: httpx.AsyncClient) -> None:
-    for path in (f"/payments/{uuid4()}", "/payments/not-an-id"):
+    for path in (f"/payments/{uuid4()}", "/payments/not-an-id", "/nowhere"):
         missing = await browser.get(path)
         assert missing.status_code == 404
         assert "<h1>Not found</h1>" in missing.text
+    for path in ("/v1/nowhere", "/static/nowhere.css"):
+        missing = await browser.get(path)
+        assert missing.json()["error"]["code"] == "not_found"
     headers = (await browser.get("/")).headers
     assert "default-src 'none'" in headers["content-security-policy"]
     assert headers["x-content-type-options"] == "nosniff"

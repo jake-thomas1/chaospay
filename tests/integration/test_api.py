@@ -170,7 +170,7 @@ async def test_bad_bodies_are_rejected_without_echoing_input(
 async def test_missing_key_auth_and_oversized_body(shop: httpx.AsyncClient, api_url: str) -> None:
     assert (await shop.post("/v1/payments", json=ORDER)).status_code == 400
     assert (
-        await shop.post("/v1/payments", content=b"x" * 1_100_000, headers=key())
+        await shop.post("/v1/payments", content=b"x" * 3_100_000, headers=key())
     ).status_code == 413
     async with httpx.AsyncClient(base_url=api_url) as anonymous:
         assert (await anonymous.get("/v1/payments")).status_code == 401

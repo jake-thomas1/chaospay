@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import sqlite3
 import time
 from typing import Any
 from uuid import uuid4
@@ -68,7 +69,8 @@ class CorrectShop(Shop):
             ).fetchone()
         if row is None:
             raise HTTPException(409, "order is not paid")
-        # FIX 1 again: one key for this refund, reused by every retry of it.
+        # FIX 1 again: one key for this refund, reused by every retry of it. A real shop
+        # would also save the key first, so that it survives a restart.
         self._post_with_retries(
             f"/v1/payments/{row['payment_id']}/refund", str(uuid4()), {"amount": refund.amount}
         )
@@ -114,26 +116,32 @@ class CorrectShop(Shop):
                 "INSERT INTO seen_events (event_id) VALUES (?) ON CONFLICT DO NOTHING",
                 (event["id"],),
             ).rowcount
-        if is_new:
-            self._apply(event["data"]["payment"])
+            # In the same transaction: if this fails, the id is forgotten too, and the
+            # gateway's next retry is not mistaken for a repeat.
+            if is_new:
+                self._update_order(db, event["data"]["payment"])
 
     def _apply(self, payment: dict[str, Any]) -> None:
         with self.db.transaction() as db:
-            # FIX 5: the version only moves forward, so an old event cannot undo a newer
-            # one. Amounts are copied, never added, so applying twice is harmless.
-            db.execute(
-                """UPDATE orders
-                      SET payment_id = ?, payment_version = ?, amount_paid = ?, amount_refunded = ?
-                    WHERE order_reference = ? AND payment_version < ?""",
-                (
-                    payment["id"],
-                    payment["version"],
-                    payment["captured_amount"],
-                    payment["refunded_amount"],
-                    payment["order_reference"],
-                    payment["version"],
-                ),
-            )
+            self._update_order(db, payment)
+
+    @staticmethod
+    def _update_order(db: sqlite3.Connection, payment: dict[str, Any]) -> None:
+        # FIX 5: the version only moves forward, so an old event cannot undo a newer
+        # one. Amounts are copied, never added, so applying twice is harmless.
+        db.execute(
+            """UPDATE orders
+                  SET payment_id = ?, payment_version = ?, amount_paid = ?, amount_refunded = ?
+                WHERE order_reference = ? AND payment_version < ?""",
+            (
+                payment["id"],
+                payment["version"],
+                payment["captured_amount"],
+                payment["refunded_amount"],
+                payment["order_reference"],
+                payment["version"],
+            ),
+        )
 
     def _verify(self, header: str, body: bytes) -> None:
         fields = dict(part.split("=", 1) for part in header.split(",") if "=" in part)

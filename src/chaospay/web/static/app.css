@@ -111,3 +111,8 @@ summary { cursor: pointer; }
 .timeline strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .timeline .muted { display: block; font-size: .875rem; overflow-wrap: anywhere; }
 @media (max-width: 480px) { .timeline li { grid-template-columns: 1fr; gap: 0; } .card { padding: 16px; } }
+@media (max-width: 720px) {
+  .top nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; margin-inline: -8px; }
+  .top nav a { padding-inline: 8px; white-space: nowrap; }
+  .top form { margin-left: auto; }
+}

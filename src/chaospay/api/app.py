@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException
 
 from chaospay import __version__, db
 from chaospay.api import admin, payments, reconcile
@@ -24,7 +25,8 @@ from chaospay.web import routes as web
 
 log = get_logger("api")
 
-MAX_BODY_BYTES = 1_000_000
+# Room for the largest reconciliation request, which is 10,000 orders.
+MAX_BODY_BYTES = 3_000_000
 
 
 def _error(status: int, code: str, message: str, details: Any = None) -> JSONResponse:
@@ -50,6 +52,19 @@ async def _on_invalid_request(request: Request, error: Exception) -> Response:
         for e in error.errors()
     ]
     return _error(422, "invalid_request", "the request is not valid", {"problems": problems})
+
+
+async def _on_http_error(request: Request, error: Exception) -> Response:
+    assert isinstance(error, HTTPException)  # noqa: S101
+    if error.status_code < 400:  # a redirect to the login page
+        return Response(status_code=error.status_code, headers=error.headers)
+    if web.wants_page(request):
+        message = "there is no such page" if error.status_code == 404 else str(error.detail)
+        return web.error_page(request, error.status_code, message)
+    code = {404: "not_found", 405: "method_not_allowed"}.get(error.status_code, "http_error")
+    response = _error(error.status_code, code, str(error.detail))
+    response.headers.update(error.headers or {})
+    return response
 
 
 async def _on_database_unavailable(_: Request, error: Exception) -> JSONResponse:
@@ -81,6 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(DomainError, _on_domain_error)
     app.add_exception_handler(RequestValidationError, _on_invalid_request)
+    app.add_exception_handler(HTTPException, _on_http_error)
     for unavailable in (
         asyncpg.PostgresConnectionError,
         asyncpg.CannotConnectNowError,

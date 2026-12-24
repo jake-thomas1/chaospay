@@ -240,6 +240,12 @@ async def test_reconcile_endpoint(admin: httpx.AsyncClient, api_url: str) -> Non
         repeated = await client.post("/v1/reconcile", json={"orders": [orders[0], orders[0]]})
         assert repeated.status_code == 422
 
+        many = [
+            {**row, "order_reference": f"{'x' * 90}-{n}", "amount_paid": 0} for n in range(10_000)
+        ]
+        largest = await client.post("/v1/reconcile", json={"orders": many}, timeout=30)
+        assert largest.json()["orders_checked"] == 10_000
+
 
 @pytest.mark.parametrize(
     "body", [{"scenario": "nope"}, {"scenario": "mayhem", "chaos": {}}, {"chaos": {"typo": 1}}]
