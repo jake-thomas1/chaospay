@@ -1,6 +1,7 @@
 """Configuration, read once from environment variables."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator
@@ -33,6 +34,8 @@ class Settings(BaseSettings):
     worker_batch_size: int = Field(default=20, ge=1, le=500)
     worker_poll_interval_s: float = Field(default=0.25, gt=0)
     worker_lease_s: float = Field(default=30.0, gt=0)
+    # Touched after every healthy work cycle, for container health checks.
+    worker_heartbeat_file: Path | None = None
 
     idempotency_ttl_hours: int = Field(default=24, ge=1)
 

@@ -15,7 +15,7 @@ from typing import Any, Literal
 import httpx
 
 from chaospay import signing
-from chaospay.chaos import API_FAULTS, SCENARIOS, WEBHOOK_FAULTS, roll
+from chaospay.chaos import API_FAULTS, SCENARIOS, WEBHOOK_FAULTS, Profile, roll
 
 type Verdict = Literal["passed", "failed", "error"]
 
@@ -85,6 +85,8 @@ async def run_suite(
     on_result: Callable[[ScenarioResult], None] = lambda _: None,
 ) -> SuiteResult:
     headers = {"Authorization": f"Bearer {options.admin_token}"}
+    for scenario in scenarios:
+        _check_timeouts(options, scenario)
     async with (
         httpx.AsyncClient(base_url=options.gateway_url, headers=headers, timeout=30) as admin,
         httpx.AsyncClient(base_url=options.shop_url, timeout=60) as shop,
@@ -116,6 +118,15 @@ async def run_suite(
             admin, "POST", f"/admin/suites/{suite.id}/finish", json={"status": suite.verdict}
         )
     return suite
+
+
+def _check_timeouts(options: Options, scenario: str) -> None:
+    """Refuse timeouts so long that a fault would go unnoticed and prove nothing."""
+    profile = SCENARIOS.get(scenario, Profile())
+    if profile.timeout_after_success and options.request_timeout_ms >= profile.hang_ms:
+        raise RunnerError(f"{scenario} needs a request timeout below {profile.hang_ms} ms")
+    if profile.late_webhook and options.order_timeout_ms >= profile.late_ms:
+        raise RunnerError(f"{scenario} needs an order timeout below {profile.late_ms} ms")
 
 
 async def _call(client: httpx.AsyncClient, method: str, path: str, **kwargs: Any) -> Any:
@@ -242,7 +253,7 @@ class _Scenario:
         ):
             if time.monotonic() > give_up:
                 return
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.1)
         body = {"order_reference": reference, "amount": amount}
         try:
             await self.shop.post("/refund", json=body)

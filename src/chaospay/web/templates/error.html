@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Problem{% endblock %}
+{% block main %}
+<section class="card narrow">
+  <h1>{{ "Not found" if status_code == 404 else "That did not work" }}</h1>
+  <p>{{ message[:1] | upper }}{{ message[1:] }}.</p>
+  <p><a href="/">Back to test runs</a></p>
+</section>
+{% endblock %}

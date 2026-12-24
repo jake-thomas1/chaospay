@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "macros.html" import pager, merchant_note %}
+{% block title %}Ledger{% endblock %}
+{% block main %}
+<h1>Ledger</h1>
+{{ merchant_note("/ledger", filters.merchant) }}
+<p class="lead">
+  {% if check.ok %}<span class="ok">✓ Balanced.</span> All {{ "{:,}".format(check.transactions) }} transactions have equal debits and credits, and every payment matches its entries.
+  {% else %}<span class="not-ok">✕ Broken.</span> {{ check.unbalanced_transactions | length }} unbalanced transactions, {{ check.mismatched_payments | length }} payments that do not match their entries.{% endif %}
+</p>
+{% if check.totals %}
+<h2>Account balances</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Account balances">
+<table>
+  <thead><tr><th scope="col">Account</th><th scope="col" class="num">Debits</th><th scope="col" class="num">Credits</th><th scope="col" class="num">Debits − credits</th></tr></thead>
+  {% for currency, rows in check.totals | groupby("currency") %}
+  <tbody>
+  {% for total in rows %}
+    <tr><th scope="row">{{ total.account | words }}</th><td class="num">{{ total.debits | money(currency) }}</td><td class="num">{{ total.credits | money(currency) }}</td><td class="num">{{ (total.debits - total.credits) | money(currency) }}</td></tr>
+  {% endfor %}
+    <tr class="total"><th scope="row">Total {{ currency }}</th><td class="num">{{ rows | sum("debits") | money(currency) }}</td><td class="num">{{ rows | sum("credits") | money(currency) }}</td><td class="num">{{ (rows | sum("debits") - rows | sum("credits")) | money(currency) }}</td></tr>
+  </tbody>
+  {% endfor %}
+</table>
+</div>
+<h2>Transactions</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Transactions">
+<table>
+  <thead><tr><th scope="col">Time</th><th scope="col">Posting</th><th scope="col">Order</th><th scope="col">Account</th><th scope="col" class="num">Debit</th><th scope="col" class="num">Credit</th></tr></thead>
+  {% for transaction in transactions %}
+  <tbody>
+  {% for entry in transaction.entries %}
+    <tr>
+      {% if loop.first %}{% set span = transaction.entries | length %}
+      <td rowspan="{{ span }}" class="nowrap">{{ transaction.created_at | when }}</td>
+      <td rowspan="{{ span }}">{{ transaction.kind }}</td>
+      <td rowspan="{{ span }}" class="nowrap"><a href="/payments/{{ transaction.payment_id }}">{{ transaction.order_reference }}</a></td>
+      {% endif %}
+      <td class="nowrap">{{ entry.account | words }}</td>
+      <td class="num">{% if entry.direction == "debit" %}{{ entry.amount | money(transaction.currency) }}{% endif %}</td>
+      <td class="num">{% if entry.direction == "credit" %}{{ entry.amount | money(transaction.currency) }}{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+  {% endfor %}
+</table>
+</div>
+{{ pager("/ledger", page, has_next, filters) }}
+{% else %}<p class="card empty">No money has moved yet.</p>{% endif %}
+{% endblock %}

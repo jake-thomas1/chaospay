@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "macros.html" import badge, replay_button, merchant_note %}
+{% block title %}Webhooks{% endblock %}
+{% block main %}
+<h1>Webhooks</h1>
+{{ merchant_note("/webhooks", filters.merchant) }}
+<nav class="tabs" aria-label="Filter by status">
+  {% for key, label in [("", "All"), ("delivered", "Delivered"), ("pending", "Pending"), ("dead", "Dead letters"), ("lost", "Lost on purpose")] %}
+  <a href="/webhooks?status={{ key }}{% if filters.merchant %}&amp;merchant={{ filters.merchant }}{% endif %}" {% if filters.status == key %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% if deliveries %}
+<p class="muted">Newest first, up to 100.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Webhook deliveries">
+<table>
+  <thead><tr><th scope="col">Event</th><th scope="col">Order</th><th scope="col">Status</th><th scope="col">Kind</th><th scope="col">Attempts</th><th scope="col">Created</th><th scope="col"><span class="hidden">Action</span></th></tr></thead>
+  <tbody>
+  {% for delivery in deliveries %}
+    <tr>
+      <th scope="row" class="nowrap">{{ delivery.event_type }}</th>
+      <td class="nowrap"><a href="/payments/{{ delivery.payment_id }}">{{ delivery.order_reference }}</a></td>
+      <td>{{ badge(delivery.status) }}</td>
+      <td>{{ delivery.reason }}</td>
+      <td>
+        {% if delivery.attempts %}
+        <details><summary>{{ delivery.attempts | length }}{% if delivery.last_error %}, last: {{ delivery.last_error }}{% endif %}</summary>
+          <ol class="attempts">
+          {% for attempt in delivery.attempts %}
+            <li>{{ attempt.started_at | when("clock") }} {{ attempt.outcome | words }}{% if attempt.response_status %}, HTTP {{ attempt.response_status }}{% endif %}{% if attempt.duration_ms is not none %}, {{ attempt.duration_ms }} ms{% endif %}{% if attempt.error %}, {{ attempt.error }}{% endif %}</li>
+          {% endfor %}
+          </ol>
+        </details>
+        {% else %}<span class="muted">none</span>{% endif %}
+      </td>
+      <td class="nowrap">{{ delivery.created_at | when }}</td>
+      <td>{{ replay_button(delivery, csrf) }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}<p class="card empty">No webhooks here.</p>{% endif %}
+{% endblock %}

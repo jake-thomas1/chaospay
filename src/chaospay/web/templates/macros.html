@@ -1,0 +1,33 @@
+{# A state is always an icon and a word, never colour alone. #}
+{% macro badge(state) %}
+{%- set tone = {"passed": "good", "delivered": "good", "captured": "good", "succeeded": "good",
+                "failed": "bad", "dead": "bad", "lost": "bad", "error": "warn", "abandoned": "bad",
+                "declined": "bad", "partially_refunded": "warn", "refunded": "warn"}.get(state, "neutral") -%}
+{%- set icon = {"good": "✓", "bad": "✕", "warn": "!", "neutral": "•"}[tone] -%}
+<span class="badge {{ tone }}"><span aria-hidden="true">{{ icon }}</span> {{ state | words }}</span>
+{%- endmacro %}
+
+{% macro replay_button(delivery, csrf) %}
+{%- if delivery.status not in ("pending", "in_flight") -%}
+<form method="post" action="/webhooks/{{ delivery.id }}/replay">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" aria-label="Replay {{ delivery.event_type }} for {{ delivery.order_reference }}">Replay</button>
+</form>
+{%- endif -%}
+{% endmacro %}
+
+{% macro pager(path, page, has_next, filters) %}
+{%- set ns = namespace(query="") -%}
+{%- for key, value in filters.items() if value -%}{%- set ns.query = ns.query ~ "&" ~ key ~ "=" ~ (value | string | urlencode) -%}{%- endfor -%}
+{% if page > 1 or has_next %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}<a href="{{ path }}?page={{ page - 1 }}{{ ns.query }}">← Newer</a>{% endif %}
+  <span>Page {{ page }}</span>
+  {% if has_next %}<a href="{{ path }}?page={{ page + 1 }}{{ ns.query }}">Older →</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}
+
+{% macro merchant_note(path, merchant) %}
+{% if merchant %}<p class="note">Showing one test scenario only. <a href="{{ path }}">Show everything</a></p>{% endif %}
+{% endmacro %}

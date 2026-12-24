@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "macros.html" import badge, replay_button %}
+{% block title %}Payment {{ (payment.id | string)[:8] }}{% endblock %}
+{% block main %}
+<p class="crumb"><a href="/payments">Payments</a></p>
+<div class="title-row"><h1>{{ payment.amount | money(payment.currency) }}</h1>{{ badge(payment.status) }}</div>
+<dl class="facts">
+  <div><dt>Order</dt><dd>{{ payment.order_reference }}</dd></div>
+  <div><dt>Shop</dt><dd>{{ payment.merchant_name }}</dd></div>
+  <div><dt>Captured</dt><dd>{{ payment.captured_amount | money(payment.currency) }}</dd></div>
+  <div><dt>Refunded</dt><dd>{{ payment.refunded_amount | money(payment.currency) }}</dd></div>
+  <div><dt>Payment ID</dt><dd class="mono">{{ payment.id }}</dd></div>
+</dl>
+{% if siblings %}
+<p class="note">This order has {{ siblings | length + 1 }} payments. Others:
+  {% for other in siblings %}<a class="mono" href="/payments/{{ other.id }}">{{ (other.id | string)[:8] }}</a> ({{ other.status | words }}){% if not loop.last %}, {% endif %}{% endfor %}
+</p>
+{% endif %}
+
+<div class="columns">
+<section class="card" aria-labelledby="timeline">
+  <h2 id="timeline">Timeline</h2>
+  <p class="muted">Times are UTC. Faults are listed for the whole order.</p>
+  <ol class="timeline">
+  {% for item in timeline %}
+    <li class="{{ item.tone }}">
+      <time datetime="{{ item.at.isoformat() }}">{{ item.at | when("clock") }}</time>
+      <div><strong>{% if item.kind == "fault" %}Fault: {% endif %}{{ item.title }}</strong>{% if item.detail %}<span class="muted">{{ item.detail }}</span>{% endif %}</div>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+
+<section class="card" aria-labelledby="entries">
+  <h2 id="entries">Ledger entries</h2>
+  {% if entries %}
+  <div class="scroll" tabindex="0" role="region" aria-label="Ledger entries">
+  <table>
+    <thead><tr><th scope="col">Posting</th><th scope="col">Account</th><th scope="col" class="num">Debit</th><th scope="col" class="num">Credit</th></tr></thead>
+    {% for _, group in entries | groupby("created_at") %}
+    <tbody>
+    {% for entry in group %}
+      <tr>
+        {% if loop.first %}<th scope="rowgroup" rowspan="{{ group | length }}">{{ entry.kind }}</th>{% endif %}
+        <td>{{ entry.account | words }}</td>
+        <td class="num">{% if entry.direction == "debit" %}{{ entry.amount | money(entry.currency) }}{% endif %}</td>
+        <td class="num">{% if entry.direction == "credit" %}{{ entry.amount | money(entry.currency) }}{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}<p class="muted">No money has moved.</p>{% endif %}
+</section>
+</div>
+
+<section class="card" id="webhooks" aria-labelledby="webhooks-title">
+  <h2 id="webhooks-title">Webhooks</h2>
+  {% if deliveries %}
+  <div class="scroll" tabindex="0" role="region" aria-label="Webhooks">
+  <table>
+    <thead><tr><th scope="col">Event</th><th scope="col">Status</th><th scope="col">Kind</th><th scope="col" class="num">Attempts</th><th scope="col">Last error</th><th scope="col"><span class="hidden">Action</span></th></tr></thead>
+    <tbody>
+    {% for delivery in deliveries | reverse %}
+      <tr>
+        <th scope="row" class="nowrap">{{ delivery.event_type }}</th>
+        <td>{{ badge(delivery.status) }}</td>
+        <td>{{ delivery.reason }}</td>
+        <td class="num">{{ delivery.attempt_count }} of {{ delivery.max_attempts }}</td>
+        <td>{{ delivery.last_error or "" }}</td>
+        <td>{{ replay_button(delivery, csrf) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="muted">Nothing sent. Either the shop has no webhook URL or the worker is not running.</p>{% endif %}
+</section>
+{% endblock %}

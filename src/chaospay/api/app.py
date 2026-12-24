@@ -7,14 +7,20 @@ from typing import Any
 import asyncpg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from chaospay import __version__, db
 from chaospay.api import admin, payments, reconcile
-from chaospay.api.middleware import BodyLimitMiddleware, RequestContextMiddleware
+from chaospay.api.middleware import (
+    BodyLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
 from chaospay.config import Settings, get_settings
 from chaospay.errors import DomainError
 from chaospay.logs import configure_logging, get_logger
+from chaospay.web import routes as web
 
 log = get_logger("api")
 
@@ -26,14 +32,18 @@ def _error(status: int, code: str, message: str, details: Any = None) -> JSONRes
     return JSONResponse(body, status_code=status)
 
 
-async def _on_domain_error(_: Request, error: Exception) -> JSONResponse:
+async def _on_domain_error(request: Request, error: Exception) -> Response:
     assert isinstance(error, DomainError)  # noqa: S101  # registered for this type only
+    if web.wants_page(request):
+        return web.error_page(request, error.status_code, error.message)
     headers = {"WWW-Authenticate": "Bearer"} if error.status_code == 401 else None
     return JSONResponse(error.to_body(), status_code=error.status_code, headers=headers)
 
 
-async def _on_invalid_request(_: Request, error: Exception) -> JSONResponse:
+async def _on_invalid_request(request: Request, error: Exception) -> Response:
     assert isinstance(error, RequestValidationError)  # noqa: S101
+    if web.wants_page(request):
+        return web.error_page(request, 404, "there is no such page")
     # FastAPI's default handler echoes the input back; leave it out in case it was sensitive.
     problems = [
         {"field": ".".join(str(part) for part in e["loc"]), "problem": e["msg"]}
@@ -67,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="ChaosPay", version=__version__, lifespan=lifespan)
     app.state.settings = resolved
     app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(DomainError, _on_domain_error)
     app.add_exception_handler(RequestValidationError, _on_invalid_request)
@@ -93,4 +104,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(payments.router)
     app.include_router(reconcile.router)
     app.include_router(admin.router)
+    app.include_router(web.router)
+    app.mount("/static", StaticFiles(directory=web.STATIC_DIR), name="static")
     return app

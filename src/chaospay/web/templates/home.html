@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "macros.html" import badge %}
+{% block title %}Test runs{% endblock %}
+{% block main %}
+<h1>Test runs</h1>
+<dl class="tiles">
+  <div><dt>Payments</dt><dd>{{ "{:,}".format(totals.payments) }}</dd></div>
+  <div><dt>Faults injected</dt><dd>{{ "{:,}".format(totals.faults) }}</dd></div>
+  <div><dt>Webhooks sent</dt><dd>{{ "{:,}".format(totals.delivered) }}</dd></div>
+  <div><dt>Waiting</dt><dd>{{ "{:,}".format(totals.waiting) }}</dd></div>
+  <div><dt><a href="/webhooks?status=dead">Dead letters</a></dt><dd>{{ "{:,}".format(totals.dead) }}</dd></div>
+  <div><dt><a href="/ledger">Ledger</a></dt><dd class="word">{% if ledger.ok %}<span class="ok">✓ Balanced</span>{% else %}<span class="not-ok">✕ Broken</span>{% endif %}</dd></div>
+</dl>
+
+{% if suites %}
+<div class="scroll" tabindex="0" role="region" aria-label="Test runs">
+<table>
+  <thead><tr><th scope="col">Shop</th><th scope="col">Result</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Failed</th><th scope="col" class="num">Errors</th><th scope="col" class="num">Seed</th><th scope="col">Started</th></tr></thead>
+  <tbody>
+  {% for suite in suites %}
+    <tr>
+      <th scope="row"><a href="/runs/{{ suite.id }}">{{ suite.shop_name }}</a></th>
+      <td>{{ badge(suite.status) }}</td>
+      <td class="num">{{ suite.passed }}</td><td class="num">{{ suite.failed }}</td><td class="num">{{ suite.errors }}</td>
+      <td class="num">{{ suite.seed }}</td>
+      <td class="nowrap">{{ suite.started_at | when }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<section class="card empty">
+  <h2>No test runs yet</h2>
+  <p>Point the runner at a shop and its report will appear here:</p>
+  <pre><code>chaospay test --shop-url http://127.0.0.1:8001 --name my-shop</code></pre>
+</section>
+{% endif %}
+{% endblock %}

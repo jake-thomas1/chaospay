@@ -1,0 +1,97 @@
+name: chaospay
+
+x-app: &app
+  build: .
+  image: chaospay:local
+  restart: unless-stopped
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+
+x-app-env: &app-env
+  CHAOSPAY_DATABASE_URL: postgresql://chaospay_app:${CHAOSPAY_DB_APP_PASSWORD:?run scripts/demo.sh first}@postgres:5432/chaospay
+  CHAOSPAY_ADMIN_TOKEN: ${CHAOSPAY_ADMIN_TOKEN:?run scripts/demo.sh first}
+  CHAOSPAY_WEBHOOK_ALLOWED_HOSTS: shop-buggy:8001,shop-correct:8002,${CHAOSPAY_EXTRA_WEBHOOK_HOSTS:-}
+  CHAOSPAY_LOG_LEVEL: ${CHAOSPAY_LOG_LEVEL:-INFO}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: chaospay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/demo.sh first}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "chaospay", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["chaospay", "migrate"]
+    environment:
+      <<: *app-env
+      # Only this short-lived container ever holds the owner's password.
+      CHAOSPAY_MIGRATION_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?run scripts/demo.sh first}@postgres:5432/chaospay
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    environment: *app-env
+    ports: ["127.0.0.1:${CHAOSPAY_PORT:-8000}:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck: &health
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  worker:
+    <<: *app
+    command: ["chaospay", "worker"]
+    environment:
+      <<: *app-env
+      CHAOSPAY_WORKER_HEARTBEAT_FILE: /tmp/worker-heartbeat
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.stat('/tmp/worker-heartbeat').st_mtime > 15)"]
+
+  shop-buggy:
+    <<: *app
+    command: ["uvicorn", "shops.buggy:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment: { SHOP_GATEWAY_URL: "http://api:8000" }
+    ports: ["127.0.0.1:${SHOP_BUGGY_PORT:-8001}:8001"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8001/healthz', timeout=2)"]
+
+  shop-correct:
+    <<: *app
+    command: ["uvicorn", "shops.correct:app", "--host", "0.0.0.0", "--port", "8002"]
+    environment: { SHOP_GATEWAY_URL: "http://api:8000" }
+    ports: ["127.0.0.1:${SHOP_CORRECT_PORT:-8002}:8002"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8002/healthz', timeout=2)"]
+
+  # Not started by `up`. Use: docker compose run --rm runner test --shop-url ...
+  runner:
+    <<: *app
+    restart: "no"
+    profiles: ["tools"]
+    entrypoint: ["chaospay"]
+    environment:
+      CHAOSPAY_URL: http://api:8000
+      CHAOSPAY_PUBLIC_URL: http://127.0.0.1:${CHAOSPAY_PORT:-8000}
+      CHAOSPAY_ADMIN_TOKEN: ${CHAOSPAY_ADMIN_TOKEN:?run scripts/demo.sh first}
+
+volumes:
+  postgres-data:

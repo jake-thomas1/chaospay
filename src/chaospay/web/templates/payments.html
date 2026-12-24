@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "macros.html" import badge, pager, merchant_note %}
+{% block title %}Payments{% endblock %}
+{% block main %}
+<h1>Payments</h1>
+{{ merchant_note("/payments", filters.merchant) }}
+<form class="filters" method="get" action="/payments" role="search">
+  <label for="q">Order reference or payment ID</label>
+  <div class="row">
+    <input id="q" name="q" type="search" value="{{ filters.q }}" maxlength="100">
+    {% if filters.merchant %}<input type="hidden" name="merchant" value="{{ filters.merchant }}">{% endif %}
+    <button type="submit">Search</button>
+  </div>
+</form>
+{% if payments %}
+<div class="scroll" tabindex="0" role="region" aria-label="Payments">
+<table>
+  <thead><tr><th scope="col">Payment</th><th scope="col">Order</th><th scope="col">Status</th><th scope="col" class="num">Amount</th><th scope="col" class="num">Refunded</th><th scope="col">Shop</th><th scope="col">Created</th></tr></thead>
+  <tbody>
+  {% for payment in payments %}
+    <tr>
+      <th scope="row"><a class="mono" href="/payments/{{ payment.id }}">{{ (payment.id | string)[:8] }}</a></th>
+      <td class="nowrap">{{ payment.order_reference }}{% if payment.order_attempt > 1 %} <span class="muted">payment {{ payment.order_attempt }}</span>{% endif %}</td>
+      <td>{{ badge(payment.status) }}</td>
+      <td class="num">{{ payment.amount | money(payment.currency) }}</td>
+      <td class="num">{% if payment.refunded_amount %}{{ payment.refunded_amount | money(payment.currency) }}{% else %}<span class="muted">none</span>{% endif %}</td>
+      <td>{{ payment.merchant_name }}</td>
+      <td class="nowrap">{{ payment.created_at | when }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ pager("/payments", page, has_next, filters) }}
+{% else %}
+<p class="card empty">No payments {{ "match this search" if filters.q else "yet" }}.</p>
+{% endif %}
+{% endblock %}

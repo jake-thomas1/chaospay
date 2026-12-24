@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -30,14 +31,29 @@ def worker_process(settings: Settings) -> Iterator[None]:
         "CHAOSPAY_WORKER_POLL_INTERVAL_S": "0.05",
     }
     command = [sys.executable, "-m", "chaospay.cli", "worker"]
-    process = subprocess.Popen(command, env=env, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen(command, env=env, stderr=subprocess.PIPE)
+    assert process.stderr is not None
+    # Orders expire after a few seconds, so none may be placed before the worker is up.
+    for line in process.stderr:
+        if b"worker_started" in line:
+            break
+    # Keep reading, or the worker would block once the pipe is full.
+    drain = threading.Thread(target=process.stderr.read, daemon=True)
+    drain.start()
     yield
     process.kill()
     process.wait()
+    drain.join()
+    process.stderr.close()
 
 
 def _run(
-    api_url: str, kind: str, tmp_path: Path, scenarios: list[str], monkeypatch: pytest.MonkeyPatch
+    api_url: str,
+    kind: str,
+    tmp_path: Path,
+    scenarios: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *extra: str,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
     monkeypatch.setenv("SHOP_GATEWAY_URL", api_url)
     from shops import buggy, common, correct  # noqa: PLC0415  # reads the variable set above
@@ -50,6 +66,7 @@ def _run(
             *("--shop-url", shop_url, "--name", kind, "--seed", "7"),
             *("--json", str(report), "--junit", str(junit)),
             *(part for name in scenarios for part in ("--scenario", name)),
+            *extra,
         ]
         env = {**os.environ, "CHAOSPAY_ADMIN_TOKEN": ADMIN_TOKEN}
         finished = subprocess.run(
@@ -90,8 +107,28 @@ def test_correct_shop_passes(
 def test_buggy_shop_looks_fine_when_nothing_goes_wrong(
     api_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    finished, _ = _run(api_url, "buggy", tmp_path, ["happy_path"], monkeypatch)
+    # This shop breaks when things are slow, which is the point of the other scenarios. Here
+    # nothing should be slow, so do not let a busy test machine count as a fault.
+    patient = ("--request-timeout-ms", "30000", "--order-timeout-ms", "60000")
+    finished, _ = _run(api_url, "buggy", tmp_path, ["happy_path"], monkeypatch, *patient)
     assert finished.returncode == 0, finished.stdout + finished.stderr
+
+
+@pytest.mark.parametrize(
+    ("scenario", "option"),
+    [("timeout_after_success", "--request-timeout-ms"), ("late_webhooks", "--order-timeout-ms")],
+)
+def test_timeouts_that_would_hide_the_fault_are_refused(scenario: str, option: str) -> None:
+    command = [
+        *(sys.executable, "-m", "chaospay.cli", "test", "--shop-url", "http://127.0.0.1:1"),
+        *("--scenario", scenario, option, "9000"),
+    ]
+    env = {**os.environ, "CHAOSPAY_ADMIN_TOKEN": ADMIN_TOKEN}
+    finished = subprocess.run(
+        command, env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+    assert finished.returncode == 2
+    assert "below" in finished.stderr
 
 
 def test_unreachable_shop_is_an_error_not_a_verdict(api_url: str) -> None:

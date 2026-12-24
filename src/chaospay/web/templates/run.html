@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "macros.html" import badge %}
+{% block title %}{{ suite.shop_name }} report{% endblock %}
+{% block main %}
+<p class="crumb"><a href="/">Test runs</a></p>
+<div class="title-row"><h1>{{ suite.shop_name }}</h1>{{ badge(suite.status) }}</div>
+{% set failed = suite.results | selectattr("verdict", "equalto", "failed") | list %}
+<p class="lead">
+  {% if suite.status == "running" %}This run is still going. Reload to see more results.
+  {% elif suite.status == "passed" %}The shop's books matched the ledger in all {{ suite.results | length }} scenarios.
+  {% elif suite.status == "failed" %}The shop lost track of money in {{ failed | length }} of {{ suite.results | length }} scenarios.
+  {% else %}Some scenarios could not be judged.{% endif %}
+</p>
+<p class="muted">Seed {{ suite.seed }} · started {{ suite.started_at | when }}. Run again with the same seed to get the same faults.</p>
+
+{% for result in suite.results %}
+{% set report = result.report %}
+<section class="card scenario" aria-labelledby="s{{ loop.index }}">
+  <div class="title-row">
+    <h2 id="s{{ loop.index }}">{{ result.scenario | words | capitalize }}</h2>
+    {{ badge(result.verdict) }}
+  </div>
+  <p class="muted">
+    {{ report.orders }} orders in {{ report.duration_s }} s ·
+    {% if report.faults %}{% for name, count in report.faults.items() %}{{ count }} × {{ name | words }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}no faults injected{% endif %}
+    {% if report.ledger_balanced %} · ledger balanced{% endif %}
+  </p>
+  {% if report.error %}<p class="form-error">! {{ report.error }}</p>{% endif %}
+  {% if report.findings %}
+  <div class="scroll" tabindex="0" role="region" aria-label="Problems in {{ result.scenario | words }}">
+  <table>
+    <thead><tr><th scope="col">Order</th><th scope="col">Problem</th><th scope="col">What happened</th><th scope="col">Payments</th></tr></thead>
+    <tbody>
+    {% for finding in report.findings %}
+      <tr>
+        <th scope="row">{{ finding.order_reference }}</th>
+        <td class="nowrap">{{ finding.problem | words }}</td>
+        <td>{{ finding.explanation }}</td>
+        <td>{% for id in finding.payment_ids %}<a class="mono" href="/payments/{{ id }}">{{ id[:8] }}</a> {% else %}<span class="muted">none</span>{% endfor %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <p class="links">
+    <a href="/payments?merchant={{ result.merchant_id }}">Payments</a>
+    <a href="/ledger?merchant={{ result.merchant_id }}">Ledger</a>
+    <a href="/webhooks?merchant={{ result.merchant_id }}">Webhooks</a>
+  </p>
+</section>
+{% endfor %}
+{% endblock %}

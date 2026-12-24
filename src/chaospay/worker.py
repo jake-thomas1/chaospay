@@ -102,6 +102,8 @@ class Worker:
                         running.add(task)
                         task.add_done_callback(finished)
                         busy = True
+                if self._settings.worker_heartbeat_file is not None:
+                    self._settings.worker_heartbeat_file.touch()
             except Exception as error:  # a database outage must not end the worker
                 log.error("worker_cycle_failed", error=repr(error))  # noqa: TRY400
             if not busy and not stop.is_set():

@@ -66,6 +66,8 @@ def _test(args: argparse.Namespace) -> int:
         shop_name=args.name,
         seed=args.seed,
         orders=args.orders,
+        request_timeout_ms=args.request_timeout_ms,
+        order_timeout_ms=args.order_timeout_ms,
     )
     print(f"Testing {options.shop_name} at {options.shop_url} with seed {options.seed}\n")
     suite = asyncio.run(
@@ -76,7 +78,9 @@ def _test(args: argparse.Namespace) -> int:
         )
     )
     print(f"\n{report.summary(suite)}")
-    print(f"Report: {options.gateway_url.rstrip('/')}/runs/{suite.id}")
+    # Inside Docker the gateway's address is not one a person can open.
+    public_url = os.environ.get("CHAOSPAY_PUBLIC_URL") or options.gateway_url
+    print(f"Report: {public_url.rstrip('/')}/runs/{suite.id}")
     for path, render in ((args.json, report.to_json), (args.junit, report.to_junit)):
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -118,6 +122,13 @@ def _count(value: str) -> int:
     return number
 
 
+def _milliseconds(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 600_000:
+        raise argparse.ArgumentTypeError("must be between 1 and 600000")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="chaospay", description="A payment gateway for testing.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -146,6 +157,18 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("--name", default="shop", help="label for the report")
     test.add_argument("--seed", type=int, default=1, help="same seed, same faults")
     test.add_argument("--orders", type=_count, default=10, help="orders per scenario")
+    test.add_argument(
+        "--request-timeout-ms",
+        type=_milliseconds,
+        default=Options.request_timeout_ms,
+        help="how long the shop waits for the gateway (default: %(default)s)",
+    )
+    test.add_argument(
+        "--order-timeout-ms",
+        type=_milliseconds,
+        default=Options.order_timeout_ms,
+        help="how long an order may stay unpaid; raise it on slow machines (default: %(default)s)",
+    )
     test.add_argument("--scenario", action="append", choices=ALL_SCENARIOS, help="repeatable")
     test.add_argument("--json", type=Path, help="write the report as JSON")
     test.add_argument("--junit", type=Path, help="write the report as JUnit XML")
