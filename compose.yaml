@@ -1,8 +1,10 @@
 name: chaospay
 
+# Every service runs this image, but only `api` builds it. If each one did, parallel
+# builds would collide on the tag.
 x-app: &app
-  build: .
   image: chaospay:local
+  pull_policy: never
   restart: unless-stopped
   read_only: true
   tmpfs: ["/tmp"]
@@ -42,6 +44,8 @@ services:
 
   api:
     <<: *app
+    build: .
+    pull_policy: build
     environment: *app-env
     ports: ["127.0.0.1:${CHAOSPAY_PORT:-8000}:8000"]
     depends_on:

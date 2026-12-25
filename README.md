@@ -67,7 +67,8 @@ flowchart LR
 | `mayhem` | All of the above |
 | `forged_webhooks` | Sends a badly signed event and a correctly signed but old one |
 
-The reasons behind the design are in [docs/DESIGN.md](docs/DESIGN.md).
+The reasons behind the design are in [docs/DESIGN.md](docs/DESIGN.md). To learn the code, start with
+[docs/LEARN.md](docs/LEARN.md), which follows one request through it line by line.
 
 ## Test your own shop
 

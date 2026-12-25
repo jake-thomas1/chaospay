@@ -63,5 +63,5 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Query", 
 
 [tool.mypy]
 strict = true
-files = ["src", "shops", "tests"]
+files = ["src", "shops", "tests", "scripts"]
 plugins = ["pydantic.mypy"]

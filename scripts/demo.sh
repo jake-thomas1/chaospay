@@ -16,7 +16,7 @@ if [[ ! -f .env ]]; then
   echo "Created .env with random secrets."
 fi
 
-docker compose build
+docker compose build api
 docker compose up --detach --wait
 
 run_shop() {
