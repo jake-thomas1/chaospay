@@ -256,3 +256,4 @@ def test_a_bad_shop_url_is_an_error_not_a_verdict(api_url: str, url: str) -> Non
     )
     assert finished.returncode == 2, finished.stdout + finished.stderr
     assert "Traceback" not in finished.stderr
+    assert "error" in (finished.stdout + finished.stderr).lower()

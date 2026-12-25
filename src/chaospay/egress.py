@@ -58,6 +58,8 @@ def check_url(url: str, allowed_hosts: frozenset[str]) -> Target:
         raise WebhookUrlNotAllowedError("webhook URLs must not contain credentials")
     host = parsed.host.lower()
     port = _DEFAULT_PORTS[parsed.scheme] if parsed.port is None else parsed.port
+    if not 1 <= port <= 65535:
+        raise WebhookUrlNotAllowedError("the webhook URL's port must be between 1 and 65535")
     if not host or not ({host, f"{host}:{port}"} & allowed_hosts):
         raise WebhookUrlNotAllowedError(
             "this host is not in CHAOSPAY_WEBHOOK_ALLOWED_HOSTS", host=host, port=port

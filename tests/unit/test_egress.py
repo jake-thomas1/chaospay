@@ -77,6 +77,8 @@ async def test_allowlisted_name_resolving_to_metadata_is_blocked(address: str) -
         await egress.resolve(target)
 
 
-def test_port_zero_is_not_treated_as_the_default_port() -> None:
-    with pytest.raises(WebhookUrlNotAllowedError):
-        egress.check_url("http://shop.example:0/", frozenset({"shop.example:80"}))
+@pytest.mark.parametrize("port", [0, 65536, 99999])
+def test_impossible_ports_are_refused(port: int) -> None:
+    allowed = frozenset({"shop.example", "shop.example:80"})
+    with pytest.raises(WebhookUrlNotAllowedError, match="port"):
+        egress.check_url(f"http://shop.example:{port}/", allowed)

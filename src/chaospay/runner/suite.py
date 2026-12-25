@@ -85,6 +85,8 @@ async def run_suite(
     on_result: Callable[[ScenarioResult], None] = lambda _: None,
 ) -> SuiteResult:
     headers = {"Authorization": f"Bearer {options.admin_token}"}
+    for url in (options.gateway_url, options.shop_url):
+        _check_url(url)
     for scenario in scenarios:
         _check_timeouts(options, scenario)
     async with (
@@ -118,6 +120,17 @@ async def run_suite(
             admin, "POST", f"/admin/suites/{suite.id}/finish", json={"status": suite.verdict}
         )
     return suite
+
+
+def _check_url(url: str) -> None:
+    """Catch typing mistakes here; a bad port, for one, fails differently on each system."""
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL as error:
+        raise RunnerError(f"{url!r} is not a valid URL: {error}") from error
+    port_is_valid = parsed.port is None or 1 <= parsed.port <= 65535
+    if parsed.scheme not in {"http", "https"} or not parsed.host or not port_is_valid:
+        raise RunnerError(f"{url!r} is not a valid URL; it should look like http://my-shop:3000")
 
 
 def _check_timeouts(options: Options, scenario: str) -> None:
