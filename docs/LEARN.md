@@ -444,8 +444,8 @@ hand out numbers in arrival order, which changes every run. The limit is that a 
 different decisions.
 
 **29. What are your performance numbers, and what do they not tell you?**
-At 8 clients, a capture had a p50 of 29 ms and a p99 of 41 ms, at about 316 payment requests per second from one process. That
-was on a laptop on battery, with the load generator on the same machine. It is a closed-loop test, so it does not
+At 8 clients, a capture had a p50 of 14 ms and a p99 of 29 ms, at about 629 payment requests per second from one process. That
+was on a laptop on mains power, with the load generator on the same machine. It is a closed-loop test, so it does not
 predict latency at a fixed arrival rate. [LOADTEST.md](LOADTEST.md) has the method.
 
 **30. What bug did your testing find, and what would you improve next?**

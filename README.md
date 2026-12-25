@@ -187,16 +187,16 @@ Latency with 8 concurrent clients, as the median of three rounds:
 
 | Request | p50 | p95 | p99 |
 |---|---:|---:|---:|
-| Create | 24 ms | 32 ms | 36 ms |
-| Authorise | 29 ms | 37 ms | 43 ms |
-| Capture | 29 ms | 36 ms | 41 ms |
-| Repeat with the same key | 17 ms | 23 ms | 28 ms |
+| Create | 13 ms | 18 ms | 23 ms |
+| Authorise | 14 ms | 20 ms | 25 ms |
+| Capture | 14 ms | 20 ms | 29 ms |
+| Repeat with the same key | 8 ms | 12 ms | 16 ms |
 
-That is about 316 payment requests per second from one API process, with no errors and a
-balanced ledger. At 32 clients it is overloaded: throughput falls to about 257 per second and p99
-passes 450 ms.
+That is about 629 payment requests per second from one API process, with no errors and a
+balanced ledger. At 32 clients it is overloaded: throughput falls to about 387 per second and p99
+is around 400 ms.
 
-Measured on an Intel Core Ultra 9 285H laptop on battery, in Docker under WSL2, with the load
+Measured on an Intel Core Ultra 9 285H laptop on mains power, in Docker under WSL2, with the load
 generator on the same machine. [docs/LOADTEST.md](docs/LOADTEST.md) has the method, every level
 and the raw output. To run it yourself:
 
