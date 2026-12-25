@@ -30,7 +30,7 @@ Part of the output for the buggy shop with seed 7:
 PASS   happy_path                 0.9s  no faults injected
 FAIL   timeout_after_success     17.7s  timeout_after_success x24
          order-001: double_charge - the customer was charged 3 times
-         order-004: unrecorded_payment - money was collected, but the shop says unpaid
+         order-007: double_charge - the customer was charged 2 times
 ...
 FAIL: buggy-shop, seed 7: 1 passed, 8 failed, 0 errors
 ```
@@ -41,6 +41,8 @@ shop passes all nine. Compare [`shops/buggy.py`](shops/buggy.py) with
 
 Open <http://127.0.0.1:8000> and sign in with `CHAOSPAY_ADMIN_TOKEN` from `.env` to see
 the reports, payment timelines, ledger and webhook attempts.
+
+To show it to someone, follow the two-minute script in [docs/DEMO.md](docs/DEMO.md).
 
 ## How it works
 
