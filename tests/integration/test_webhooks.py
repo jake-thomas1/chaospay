@@ -257,12 +257,10 @@ async def test_many_workers_never_send_the_same_delivery_twice(
     received, url = receiver
     merchant = await _merchant(admin, url)
     await _pay(api_url, merchant, count=60)
-    # Generous limits, so that a repeat could only come from two workers sharing a delivery.
-    patient = settings.model_copy(update={"webhook_timeout_s": 20, "worker_lease_s": 40})
     async with (
-        running_worker(pool, patient),
-        running_worker(pool, patient),
-        running_worker(pool, patient),
+        running_worker(pool, settings),
+        running_worker(pool, settings),
+        running_worker(pool, settings),
     ):
         await _until_status(admin, merchant, "delivered", count=60)
     counts = received.counts()
@@ -312,9 +310,14 @@ async def test_killing_the_worker_mid_delivery_loses_no_events(
         process = _start_worker_process(database[1])
         # The receiver holds each request open for 150 ms, so killing the worker as soon
         # as requests arrive guarantees that deliveries are cut off part-way.
-        received.wait_for(lambda r, seen=seen: len(r.received) >= seen + 3)  # type: ignore[misc]
-        process.kill()  # SIGKILL on Linux, TerminateProcess on Windows: no cleanup runs
-        process.wait()
+        try:
+            received.wait_for(
+                lambda r, seen=seen: len(r.received) >= seen + 3,  # type: ignore[misc]
+                timeout=30,
+            )
+        finally:
+            process.kill()  # SIGKILL on Linux, TerminateProcess on Windows: no cleanup runs
+            process.wait()
         async with pool.acquire() as conn:
             stuck = await conn.fetchval(
                 """SELECT count(*) FROM webhook_deliveries
@@ -380,8 +383,7 @@ async def test_events_of_one_payment_arrive_in_order_across_many_workers(
                 await payments.authorise(conn, UUID(merchant["id"]), UUID(payment_id))
                 await payments.capture(conn, UUID(merchant["id"]), UUID(payment_id))
                 await payments.refund(conn, UUID(merchant["id"]), UUID(payment_id))
-    patient = settings.model_copy(update={"webhook_timeout_s": 20, "worker_lease_s": 40})
-    async with running_worker(pool, patient), running_worker(pool, patient):
+    async with running_worker(pool, settings), running_worker(pool, settings):
         await _until_status(admin, merchant, "delivered", count=80)
     versions: dict[str, list[int]] = {}
     for item in received.received:

@@ -3,14 +3,16 @@
 import argparse
 import asyncio
 import csv
+import json
 import os
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import httpx
 import uvicorn
 
-from chaospay import db, worker
+from chaospay import db, loadtest, worker
 from chaospay.config import get_settings
 from chaospay.logs import configure_logging
 from chaospay.runner import report
@@ -115,6 +117,27 @@ def _reconcile(args: argparse.Namespace) -> int:
     return EXIT_OK if result["ok"] else EXIT_PROBLEMS
 
 
+def _loadtest(args: argparse.Namespace) -> int:
+    configure_logging(os.environ.get("CHAOSPAY_LOG_LEVEL", "WARNING"))
+    options = loadtest.LoadOptions(
+        gateway_url=args.gateway_url,
+        admin_token=_required_env("CHAOSPAY_ADMIN_TOKEN"),
+        concurrency=args.concurrency,
+        duration_s=args.duration,
+        warmup_s=args.warmup,
+    )
+    result = asyncio.run(loadtest.run(options))
+    print(json.dumps(asdict(result)) if args.json else loadtest.to_text(result))
+    return EXIT_OK if result.ok else EXIT_PROBLEMS
+
+
+def _seconds(value: str) -> float:
+    number = float(value)
+    if not 0 < number <= 3600:
+        raise argparse.ArgumentTypeError("must be more than 0 and at most 3600")
+    return number
+
+
 def _count(value: str) -> int:
     number = int(value)
     if not 1 <= number <= 900:
@@ -174,6 +197,14 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("--junit", type=Path, help="write the report as JUnit XML")
     test.set_defaults(run=_test)
 
+    load = commands.add_parser("loadtest", help="measure API latency and throughput")
+    load.add_argument("--gateway-url", default=gateway)
+    load.add_argument("--concurrency", type=_count, default=8, help="clients (default: 8)")
+    load.add_argument("--duration", type=_seconds, default=10.0, help="seconds (default: 10)")
+    load.add_argument("--warmup", type=_seconds, default=2.0, help="seconds (default: 2)")
+    load.add_argument("--json", action="store_true", help="print JSON instead of a table")
+    load.set_defaults(run=_loadtest)
+
     reconcile = commands.add_parser(
         "reconcile", help="compare a CSV of a shop's orders with the ledger"
     )
@@ -187,7 +218,13 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         result: int = args.run(args)
-    except (RunnerError, db.MigrationError, httpx.TransportError, OSError) as error:
+    except (
+        RunnerError,
+        loadtest.LoadTestError,
+        db.MigrationError,
+        httpx.TransportError,
+        OSError,
+    ) as error:
         print(f"error: {error or repr(error)}", file=sys.stderr)
         return EXIT_ERROR
     return result

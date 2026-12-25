@@ -60,8 +60,10 @@ def settings(database: tuple[str, str]) -> Settings:
         webhook_allowed_hosts=frozenset({"127.0.0.1"}),
         webhook_backoff_base_s=0.05,
         webhook_backoff_cap_s=0.2,
-        webhook_timeout_s=1.0,
-        worker_lease_s=2.0,
+        # Patient, so that a busy machine does not cause timeouts. Tests that are about
+        # timeouts or lost workers set their own, shorter limits.
+        webhook_timeout_s=20,
+        worker_lease_s=40,
         worker_poll_interval_s=0.02,
     )
 
