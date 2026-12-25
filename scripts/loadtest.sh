@@ -14,6 +14,7 @@ CHAOSPAY_ADMIN_TOKEN="$(random)"
 POSTGRES_PASSWORD="$(random)"
 CHAOSPAY_DB_APP_PASSWORD="$(random)"
 export CHAOSPAY_ADMIN_TOKEN POSTGRES_PASSWORD CHAOSPAY_DB_APP_PASSWORD
+export COMPOSE_PROGRESS=quiet  # keep container messages out of the results
 export CHAOSPAY_PORT="${CHAOSPAY_LOAD_PORT:-18000}"
 
 compose() { docker compose --project-name chaospay-load "$@"; }

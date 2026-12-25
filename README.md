@@ -155,7 +155,28 @@ These are checked by the automated tests on every push:
 | The ledger balances after every scenario, for both shops | [`test_runner.py`](tests/e2e/test_runner.py) |
 | The buggy shop fails all 8 fault scenarios; the correct shop passes all 9 | [`test_runner.py`](tests/e2e/test_runner.py) |
 
-Load test figures (p50, p95 and p99) have not been measured yet.
+### Load test
+
+Latency with 8 concurrent clients, as the median of three rounds:
+
+| Request | p50 | p95 | p99 |
+|---|---:|---:|---:|
+| Create | 24 ms | 32 ms | 36 ms |
+| Authorise | 29 ms | 37 ms | 43 ms |
+| Capture | 29 ms | 36 ms | 41 ms |
+| Repeat with the same key | 17 ms | 23 ms | 28 ms |
+
+That is about 316 payment requests per second from one API process, with no errors and a
+balanced ledger. At 32 clients it is overloaded: throughput falls to about 257 per second and p99
+passes 450 ms.
+
+Measured on an Intel Core Ultra 9 285H laptop on battery, in Docker under WSL2, with the load
+generator on the same machine. [docs/LOADTEST.md](docs/LOADTEST.md) has the method, every level
+and the raw output. To run it yourself:
+
+```bash
+./scripts/loadtest.sh
+```
 
 ## Limitations
 
@@ -166,4 +187,5 @@ Load test figures (p50, p95 and p99) have not been measured yet.
 - Captures are always for the full amount. Voids, disputes and payouts are not modelled.
 - Webhook signing secrets are stored unencrypted, because signing needs the original value.
 - The dashboard has one shared admin token and no login rate limit.
+- One API process is overloaded somewhere between 8 and 32 busy clients on the hardware above.
 - The ledger check reads every entry, so it slows down as the ledger grows.
