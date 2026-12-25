@@ -253,7 +253,7 @@ uv sync
 Undo an experiment with `git restore .`, plus `git clean -i` if you added files. Editing code moves lines, so
 `test_docs.py` may start failing. `uv run python scripts/update_doc_links.py` repairs the links.
 
-**1. Remove the lock.** Delete `FOR UPDATE` from [`FOR UPDATE`](../src/chaospay/payments.py#L201). Predict what breaks, then run
+**1. Remove the lock.** Delete [`FOR UPDATE`](../src/chaospay/payments.py#L201) from the query in `_lock`. Predict what breaks, then run
 `uv run pytest tests/integration/test_payments.py`.
 *Look for:* two tests fail. Which layer catches the double capture, now that Python cannot? Then think harder about two
 refunds of 300 at the same moment. Both read "nothing refunded yet" and both write 300. The customer gets 600 back, the
