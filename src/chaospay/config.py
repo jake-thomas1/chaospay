@@ -11,7 +11,10 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 class Settings(BaseSettings):
     """All settings use the ``CHAOSPAY_`` prefix, e.g. ``CHAOSPAY_DATABASE_URL``."""
 
-    model_config = SettingsConfigDict(env_prefix="CHAOSPAY_", extra="ignore")
+    # Validation errors normally quote the input, which would put passwords in the logs.
+    model_config = SettingsConfigDict(
+        env_prefix="CHAOSPAY_", extra="ignore", hide_input_in_errors=True
+    )
 
     # The API and worker connect with a least-privilege role; migrations use the owner.
     database_url: SecretStr

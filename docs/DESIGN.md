@@ -97,8 +97,9 @@ full does not count as a double charge, because the customer lost nothing.
 ## 9. The runner treats the shop as a black box
 
 It uses only HTTP, so a shop can be written in any language. A scenario that injects no
-faults reports an error rather than a pass, because it proved nothing. For the same reason,
-the runner refuses shop timeouts longer than the delays they are meant to be tested against.
+faults reports an error rather than a pass, because it proved nothing. So does a run in which
+no money was collected: empty books always agree with an empty ledger. The runner also
+refuses shop timeouts longer than the delays they are meant to be tested against.
 
 ## 10. Webhook requests cannot be used for SSRF
 
@@ -107,7 +108,11 @@ A merchant chooses the URL and our server fetches it, so this is a classic SSRF 
 - Only hosts on the operator's allowlist are used, checked at registration and at every send.
 - The name is resolved once, all its addresses are checked, and the connection goes to that
   address. A DNS answer that changes in between has no effect.
-- Link-local addresses, where cloud metadata services live, are always refused.
+- Link-local addresses and the other known cloud metadata addresses are always refused, also
+  when they are written as translated IPv6 addresses.
+- Each webhook uses a new connection. The HTTP client pools connections by address, so reuse
+  could send one host's webhook over a connection whose certificate was checked for another.
+  The cost is one more handshake per webhook.
 - Redirects and proxy settings from the environment are ignored.
 - The whole exchange has one deadline, and only the first 500 bytes of a response are read.
 

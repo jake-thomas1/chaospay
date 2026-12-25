@@ -95,15 +95,31 @@ docker compose run --rm runner test --shop-url http://my-shop:3000 --name my-sho
 
 The shop must be reachable from the Compose network under that name. The exit code is `0`
 when every scenario passes, `1` when the shop has a bug, and `2` when the run could not be
-judged. `--junit` and `--json` write reports for CI.
+judged. `POST /checkout` must answer 2xx once the order is recorded, even if the payment failed or
+is still pending. Any other answer counts as "could not be judged".
 
-To check existing data instead, compare a CSV of orders with the ledger:
+`--junit` and `--json` write reports for CI. The container's own files disappear with it, so
+mount a folder for them:
 
 ```bash
-CHAOSPAY_API_KEY=... chaospay reconcile --orders orders.csv
+mkdir -p reports
+docker compose run --rm --user "$(id -u)" --volume "$PWD/reports:/reports" runner \
+  test --shop-url http://my-shop:3000 --name my-shop --junit /reports/junit.xml
 ```
 
 ## API
+
+Create a merchant to get an API key. The key is shown only once.
+
+```bash
+source .env
+curl --silent http://127.0.0.1:8000/admin/merchants \
+  --header "Authorization: Bearer $CHAOSPAY_ADMIN_TOKEN" \
+  --json '{"name": "my shop", "scenario": "server_errors", "seed": 1}'
+```
+
+`scenario` is any name from the table above except `forged_webhooks`. Leave it out for a gateway that
+behaves. Add `webhook_url` to receive events.
 
 Send `Authorization: Bearer <api key>` with every request, and an `Idempotency-Key` with
 every `POST` to a payment. Amounts are integers in minor units. Interactive docs are at `/docs`.
@@ -116,6 +132,13 @@ every `POST` to a payment. Amounts are integers in minor units. Interactive docs
 | `POST /v1/payments/{id}/refund` | `partially_refunded` or `refunded` |
 | `GET /v1/payments?order_reference=...` | Payments for an order |
 | `POST /v1/reconcile` | Every disagreement between your orders and the ledger |
+
+To run that last check from the command line, put the shop's orders in a CSV file with the columns
+`order_reference,amount,currency,amount_paid,amount_refunded`:
+
+```bash
+CHAOSPAY_API_KEY=... uv run chaospay reconcile --orders orders.csv
+```
 
 Payment methods are the fixed tokens `tok_success` and `tok_declined`. Anything that looks
 like a real card number is refused.

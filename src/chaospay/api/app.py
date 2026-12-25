@@ -72,9 +72,11 @@ async def _on_database_unavailable(_: Request, error: Exception) -> JSONResponse
     return _error(503, "unavailable", "the database is unavailable; retry with the same key")
 
 
-async def _on_unexpected(_: Request, error: Exception) -> JSONResponse:
-    log.error("unhandled_error", exc_info=error)
-    return _error(500, "internal_error", "something went wrong")
+async def _on_unstorable_text(request: Request, _: Exception) -> Response:
+    message = "text must not contain NUL characters"
+    if web.wants_page(request):
+        return web.error_page(request, 422, message)
+    return _error(422, "invalid_request", message)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -89,11 +91,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await app.state.pool.close()
 
-    app = FastAPI(title="ChaosPay", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="ChaosPay", version=__version__, lifespan=lifespan, redoc_url=None)
     app.state.settings = resolved
     app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
-    app.add_middleware(SecurityHeadersMiddleware)
+    # The last one added runs first, so even an unexpected error gets the security headers.
     app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_exception_handler(DomainError, _on_domain_error)
     app.add_exception_handler(RequestValidationError, _on_invalid_request)
     app.add_exception_handler(HTTPException, _on_http_error)
@@ -105,7 +108,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ConnectionError,
     ):
         app.add_exception_handler(unavailable, _on_database_unavailable)
-    app.add_exception_handler(Exception, _on_unexpected)
+    for unstorable in (asyncpg.CharacterNotInRepertoireError, asyncpg.UntranslatableCharacterError):
+        app.add_exception_handler(unstorable, _on_unstorable_text)
 
     @app.get("/healthz", tags=["health"])
     async def healthz() -> dict[str, str]:

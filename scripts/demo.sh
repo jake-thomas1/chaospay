@@ -8,6 +8,13 @@ seed="${1:-7}"
 random() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
 if [[ ! -f .env ]]; then
+  # Postgres keeps the password it was created with, so new secrets would not open old data.
+  volume="${COMPOSE_PROJECT_NAME:-chaospay}_postgres-data"
+  if docker volume inspect "$volume" >/dev/null 2>&1; then
+    echo "There is a database from an earlier setup, but no .env file with its passwords." >&2
+    echo "Copy that setup's .env here, or delete its data with: docker compose down --volumes" >&2
+    exit 1
+  fi
   (
     umask 077
     printf 'CHAOSPAY_ADMIN_TOKEN=%s\nPOSTGRES_PASSWORD=%s\nCHAOSPAY_DB_APP_PASSWORD=%s\n' \

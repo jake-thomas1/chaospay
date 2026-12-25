@@ -98,7 +98,7 @@ async def login_form(request: Request) -> Response:
 
 
 @router.post("/login")
-async def login(request: Request, token: Annotated[str, Form(max_length=500)] = "") -> Response:
+async def login(request: Request, token: Annotated[str, Form()] = "") -> Response:
     settings = get_app_settings(request)
     if not is_admin_token(settings, token):
         context = {"signed_in": False, "error": "That admin token is not correct."}

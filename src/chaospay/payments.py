@@ -69,6 +69,11 @@ async def create(
     currency: str,
     payment_method: str,
 ) -> Payment:
+    # Payments for one order are numbered one at a time. Faults depend on the number, so
+    # two concurrent payments that both became "1" would make a seeded run unrepeatable.
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"{merchant_id}:{order_reference}"
+    )
     row = await conn.fetchrow(
         """INSERT INTO payments
                (id, merchant_id, order_reference, order_attempt, amount, currency,

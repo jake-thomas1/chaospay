@@ -1,4 +1,4 @@
-"""Request ids, access logs and a request size limit, as plain ASGI middleware."""
+"""Request ids, access logs, security headers and a size limit, as plain ASGI middleware."""
 
 import re
 import time
@@ -17,6 +17,8 @@ _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class RequestContextMiddleware:
+    """Give each request an id, log it, and answer 500 if anything unexpected escapes."""
+
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
@@ -28,18 +30,28 @@ class RequestContextMiddleware:
         # Never write arbitrary client text into logs or response headers.
         request_id = supplied if _SAFE_REQUEST_ID.match(supplied) else uuid4().hex
         status = 500
+        answered = False
         started = time.perf_counter()
 
         async def send_with_id(message: Message) -> None:
-            nonlocal status
+            nonlocal status, answered
             if message["type"] == "http.response.start":
-                status = message["status"]
+                status, answered = message["status"], True
                 MutableHeaders(scope=message)["X-Request-Id"] = request_id
             await send(message)
 
         with structlog.contextvars.bound_contextvars(request_id=request_id):
             try:
                 await self.app(scope, receive, send_with_id)
+            except Exception:
+                # Handled here, not by Starlette, so that the log entry has the request id.
+                log.exception("unhandled_error")
+                if answered:
+                    raise
+                error = {"code": "internal_error", "message": "something went wrong"}
+                await JSONResponse({"error": {**error, "details": {}}}, 500)(
+                    scope, receive, send_with_id
+                )
             finally:
                 log.info(
                     "request",
@@ -89,17 +101,18 @@ class BodyLimitMiddleware:
 class SecurityHeadersMiddleware:
     """Headers that limit what a browser will do with our pages."""
 
-    _HEADERS = (
-        (
-            "Content-Security-Policy",
-            "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; "
-            "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-        ),
-        ("X-Content-Type-Options", "nosniff"),
-        ("Referrer-Policy", "same-origin"),
+    _POLICY = (
+        "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; "
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     )
-    # FastAPI's interactive API docs load their scripts from a CDN.
-    _WITHOUT_CSP = ("/docs", "/redoc")
+    # FastAPI's interactive API docs use an inline script and load the rest from a CDN.
+    _DOCS_PATH = "/docs"
+    _DOCS_POLICY = (
+        "default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "style-src 'unsafe-inline' https://cdn.jsdelivr.net; connect-src 'self'; "
+        "img-src 'self' data: https://fastapi.tiangolo.com; "
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -112,10 +125,13 @@ class SecurityHeadersMiddleware:
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                for name, value in self._HEADERS:
-                    if "Policy" in name and scope["path"].startswith(self._WITHOUT_CSP):
-                        continue
-                    headers[name] = value
+                is_docs = scope["path"] == self._DOCS_PATH
+                headers["Content-Security-Policy"] = self._DOCS_POLICY if is_docs else self._POLICY
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["Referrer-Policy"] = "same-origin"
+                if not scope["path"].startswith("/static/"):
+                    # Answers hold API keys and payment data; keep them out of shared caches.
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

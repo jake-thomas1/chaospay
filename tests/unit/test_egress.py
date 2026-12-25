@@ -55,7 +55,19 @@ def test_empty_allowlist_refuses_everything() -> None:
 
 
 @pytest.mark.parametrize(
-    "address", ["169.254.169.254", "::ffff:169.254.169.254", "fe80::1", "fd00:ec2::254", "0.0.0.0"]
+    "address",
+    [
+        "169.254.169.254",
+        "::ffff:169.254.169.254",
+        "64:ff9b::169.254.169.254",  # NAT64
+        "2002:a9fe:a9fe::1",  # 6to4
+        "100.100.100.200",  # Alibaba Cloud
+        "168.63.129.16",  # Azure
+        "192.0.0.192",  # Oracle Cloud
+        "fe80::1",
+        "fd00:ec2::254",
+        "0.0.0.0",
+    ],
 )
 async def test_allowlisted_name_resolving_to_metadata_is_blocked(address: str) -> None:
     allowed = frozenset({address})
@@ -63,3 +75,8 @@ async def test_allowlisted_name_resolving_to_metadata_is_blocked(address: str) -
     target = egress.check_url(f"http://{host}/", allowed)
     with pytest.raises(egress.EgressBlockedError):
         await egress.resolve(target)
+
+
+def test_port_zero_is_not_treated_as_the_default_port() -> None:
+    with pytest.raises(WebhookUrlNotAllowedError):
+        egress.check_url("http://shop.example:0/", frozenset({"shop.example:80"}))

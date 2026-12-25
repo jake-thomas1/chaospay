@@ -66,8 +66,13 @@ class Worker:
         self._pool = pool
         self._settings = settings
         # No proxies from the environment and no redirects: both would bypass egress checks.
+        # No connection reuse: httpx pools by address, so a TLS connection whose certificate
+        # was checked for one host would be reused for another host on the same address.
         self._client = httpx.AsyncClient(
-            trust_env=False, follow_redirects=False, timeout=settings.webhook_timeout_s
+            trust_env=False,
+            follow_redirects=False,
+            timeout=settings.webhook_timeout_s,
+            limits=httpx.Limits(max_keepalive_connections=0),
         )
 
     async def close(self) -> None:

@@ -6,6 +6,7 @@ from typing import Annotated, cast
 from fastapi import Depends, Header, Request
 
 from chaospay import merchants
+from chaospay.api.schemas import reject_card_numbers
 from chaospay.config import Settings
 from chaospay.db import Pool
 from chaospay.errors import DomainError, UnauthorisedError
@@ -50,7 +51,10 @@ def idempotency_key(
         raise DomainError("an Idempotency-Key header is required")
     if not (1 <= len(value) <= 255 and value.isascii() and value.isprintable()):
         raise DomainError("Idempotency-Key must be 1 to 255 printable ASCII characters")
-    return value
+    try:
+        return reject_card_numbers(value)  # keys are stored, so they get the same check
+    except ValueError as error:
+        raise DomainError(str(error)) from error
 
 
 type CurrentMerchant = Annotated[Merchant, Depends(current_merchant)]

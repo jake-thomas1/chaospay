@@ -16,8 +16,17 @@ from chaospay.errors import WebhookUrlNotAllowedError
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _MAX_URL_LENGTH = 2000
-# AWS serves instance metadata over IPv6 from here; the IPv4 one is link-local.
-_METADATA_V6 = ipaddress.ip_address("fd00:ec2::254")
+# Cloud metadata services that do not live on a link-local address.
+_METADATA = frozenset(
+    ipaddress.ip_address(address)
+    for address in (
+        "fd00:ec2::254",  # AWS over IPv6
+        "100.100.100.200",  # Alibaba Cloud
+        "168.63.129.16",  # Azure
+        "192.0.0.192",  # Oracle Cloud
+    )
+)
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 class EgressBlockedError(Exception):
@@ -48,7 +57,7 @@ def check_url(url: str, allowed_hosts: frozenset[str]) -> Target:
     if parsed.userinfo:
         raise WebhookUrlNotAllowedError("webhook URLs must not contain credentials")
     host = parsed.host.lower()
-    port = parsed.port or _DEFAULT_PORTS[parsed.scheme]
+    port = _DEFAULT_PORTS[parsed.scheme] if parsed.port is None else parsed.port
     if not host or not ({host, f"{host}:{port}"} & allowed_hosts):
         raise WebhookUrlNotAllowedError(
             "this host is not in CHAOSPAY_WEBHOOK_ALLOWED_HOSTS", host=host, port=port
@@ -58,11 +67,18 @@ def check_url(url: str, allowed_hosts: frozenset[str]) -> Target:
 
 def _is_forbidden(address: str) -> bool:
     ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        ip = _embedded_ipv4(ip) or ip
     # Private and loopback addresses are fine: an allowlisted local shop is the normal
-    # case. Cloud metadata services live on link-local addresses and never are.
-    return ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip == _METADATA_V6
+    # case. Cloud metadata services never are, and most of them are link-local.
+    return ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip in _METADATA
+
+
+def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address that traffic to ``ip`` ends up at, if it is a translated one."""
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip.ipv4_mapped or ip.sixtofour
 
 
 async def resolve(target: Target) -> str:

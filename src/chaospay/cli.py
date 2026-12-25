@@ -6,11 +6,14 @@ import csv
 import json
 import os
 import sys
+import traceback
 from dataclasses import asdict
 from pathlib import Path
 
+import asyncpg
 import httpx
 import uvicorn
+from pydantic import ValidationError
 
 from chaospay import db, loadtest, worker
 from chaospay.config import get_settings
@@ -32,6 +35,7 @@ def _migrate(_: argparse.Namespace) -> int:
 
 
 def _serve(args: argparse.Namespace) -> int:
+    get_settings()  # report a bad setting here, before any server process starts
     uvicorn.run(
         "chaospay.api.app:create_app",
         factory=True,
@@ -71,6 +75,10 @@ def _test(args: argparse.Namespace) -> int:
         request_timeout_ms=args.request_timeout_ms,
         order_timeout_ms=args.order_timeout_ms,
     )
+    outputs = ((args.json, report.to_json), (args.junit, report.to_junit))
+    for path, _ in outputs:
+        if path is not None:  # find out now, not after a long run
+            path.parent.mkdir(parents=True, exist_ok=True)
     print(f"Testing {options.shop_name} at {options.shop_url} with seed {options.seed}\n")
     suite = asyncio.run(
         run_suite(
@@ -83,9 +91,8 @@ def _test(args: argparse.Namespace) -> int:
     # Inside Docker the gateway's address is not one a person can open.
     public_url = os.environ.get("CHAOSPAY_PUBLIC_URL") or options.gateway_url
     print(f"Report: {public_url.rstrip('/')}/runs/{suite.id}")
-    for path, render in ((args.json, report.to_json), (args.junit, report.to_junit)):
+    for path, render in outputs:
         if path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(render(suite), encoding="utf-8")
     return suite.exit_code
 
@@ -103,7 +110,7 @@ def _reconcile(args: argparse.Namespace) -> int:
                 }
                 for row in csv.DictReader(file)
             ]
-        except (KeyError, TypeError, ValueError) as error:
+        except (KeyError, TypeError, ValueError, csv.Error) as error:
             raise RunnerError(f"{args.orders} is not a valid orders file: {error!r}") from error
     headers = {"Authorization": f"Bearer {_required_env('CHAOSPAY_API_KEY')}"}
     url = args.gateway_url.rstrip("/") + "/v1/reconcile"
@@ -214,18 +221,36 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _explain(error: ValidationError) -> str:
+    """Name each bad setting, without its value."""
+    problems = (
+        f"CHAOSPAY_{'_'.join(str(part) for part in e['loc']).upper()}: {e['msg']}"
+        for e in error.errors(include_input=False, include_url=False)
+    )
+    return "bad configuration: " + "; ".join(problems)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         result: int = args.run(args)
+    except ValidationError as error:
+        print(f"error: {_explain(error)}", file=sys.stderr)
+        return EXIT_ERROR
     except (
         RunnerError,
         loadtest.LoadTestError,
         db.MigrationError,
+        asyncpg.PostgresError,
+        httpx.InvalidURL,
         httpx.TransportError,
         OSError,
     ) as error:
         print(f"error: {error or repr(error)}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception:
+        # Python would exit with 1, which here means "the shop has a bug".
+        traceback.print_exc()
         return EXIT_ERROR
     return result
 

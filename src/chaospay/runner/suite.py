@@ -135,12 +135,15 @@ async def _call(client: httpx.AsyncClient, method: str, path: str, **kwargs: Any
         response = await client.request(method, path, **kwargs)
     except httpx.TransportError as error:
         raise RunnerError(f"{method} {client.base_url}{path}: {error!r}") from error
+    where = f"{method} {client.base_url}{path}"
     if not response.is_success:
-        raise RunnerError(
-            f"{method} {client.base_url}{path} answered {response.status_code}: "
-            f"{response.text[:300]}"
-        )
-    return response.json() if response.content else None
+        # Shown in terminals and written to XML, neither of which should get control characters.
+        text = "".join(c if c.isprintable() else " " for c in response.text[:300])
+        raise RunnerError(f"{where} answered {response.status_code}: {text}")
+    try:
+        return response.json() if response.content else None
+    except ValueError as error:
+        raise RunnerError(f"{where} did not answer with JSON") from error
 
 
 class _Scenario:
@@ -152,6 +155,8 @@ class _Scenario:
         self.admin = admin
         self.shop = shop
         self.merchant: dict[str, Any] = {}
+        self.charges = 0
+        self.stage = "starting"  # says what was going on if time runs out
 
     async def run(self) -> ScenarioResult:
         started = time.monotonic()
@@ -162,7 +167,7 @@ class _Scenario:
         except RunnerError as error:
             result.error = str(error)
         except TimeoutError:
-            result.error = f"did not finish within {self.options.deadline_s:g} s"
+            result.error = f"did not finish within {self.options.deadline_s:g} s while {self.stage}"
         if result.error is not None:
             result.verdict = "error"
         result.duration_s = round(time.monotonic() - started, 2)
@@ -192,11 +197,13 @@ class _Scenario:
                 "order_timeout_ms": self.options.order_timeout_ms,
             },
         )
+        self.stage = "placing orders"
         await self._place_orders()
         result.orders = self.options.orders
         await self._wait_for_webhooks()
         if self.name == FORGED:
             result.orders += await self._forge_payments()
+        self.stage = "comparing the shop with the ledger"
         result.findings = await self._reconcile_until_settled()
         result.faults = await self._count_faults()
         ledger = await _call(
@@ -205,6 +212,8 @@ class _Scenario:
         result.ledger_balanced = ledger["ok"]
         if not ledger["ok"]:
             raise RunnerError("the ChaosPay ledger does not balance; this is a gateway bug")
+        if not self.charges and not result.findings:
+            raise RunnerError("no money was collected; check that the shop uses this gateway")
         if result.findings:
             result.verdict = "failed"
         elif self._expects_faults() and not result.faults:
@@ -231,9 +240,15 @@ class _Scenario:
                 elif number % 4 == 1:
                     await self._refund(reference, amount)
 
-        async with asyncio.TaskGroup() as tasks:
-            for number in range(1, self.options.orders + 1):
-                tasks.create_task(one(number))
+        try:
+            async with asyncio.TaskGroup() as tasks:
+                for number in range(1, self.options.orders + 1):
+                    tasks.create_task(one(number))
+        except* RunnerError as group:
+            problem = group.exceptions[0]  # one reason is enough to stop
+        else:
+            return
+        raise problem
 
     async def _checkout(self, reference: str, amount: int, method: str = "tok_success") -> None:
         body = {
@@ -261,9 +276,20 @@ class _Scenario:
             raise RunnerError(f"POST /refund: {error!r}") from error
 
     async def _orders(self) -> list[dict[str, Any]]:
-        orders = (await _call(self.shop, "GET", "/orders"))["orders"]
+        answer = await _call(self.shop, "GET", "/orders")
+        orders = answer.get("orders") if isinstance(answer, dict) else None
         if not isinstance(orders, list):
             raise RunnerError("GET /orders must return a list under 'orders'")
+        for order in orders:
+            if not (
+                isinstance(order, dict)
+                and isinstance(order.get("order_reference"), str)
+                and type(order.get("amount_paid")) is int
+            ):
+                raise RunnerError(
+                    "GET /orders: each order needs a text order_reference and a whole-number"
+                    " amount_paid"
+                )
         return orders
 
     async def _forge_payments(self) -> int:
@@ -306,6 +332,7 @@ class _Scenario:
         return len(forgeries)
 
     async def _wait_for_webhooks(self) -> None:
+        self.stage = "waiting for the shop to accept its webhooks"
         params = {"merchant_id": self.merchant["id"]}
         while True:
             summary = await _call(self.admin, "GET", "/admin/webhooks/summary", params=params)
@@ -324,6 +351,7 @@ class _Scenario:
                 self.admin, "POST", "/v1/reconcile", json={"orders": orders}, headers=headers
             )
             findings: list[dict[str, Any]] = report["findings"]
+            self.charges = report["charges_checked"]
             if not findings or time.monotonic() > give_up:
                 return findings
             await asyncio.sleep(0.2)

@@ -8,7 +8,7 @@ A guide to understanding this code well enough to change it and explain it.
 4. [Ten small changes to try](#4-ten-small-changes-to-try)
 5. [Thirty interview questions](#5-thirty-interview-questions)
 
-Links such as [`async def capture`](../src/chaospay/payments.py#L137) open the exact line. A test
+Links such as [`async def capture`](../src/chaospay/payments.py#L142) open the exact line. A test
 ([`test_docs.py`](../tests/unit/test_docs.py)) fails if a link stops matching the code.
 
 Before you start, run `./scripts/demo.sh` and look at the buggy shop's report. The rest makes more
@@ -34,7 +34,7 @@ A **savepoint** is a mark inside a transaction. You can undo back to it and carr
 Postgres runs at `READ COMMITTED` by default: each statement sees what was committed when that
 statement began. So two requests can both read "authorised" and both decide to capture.
 `SELECT ... FOR UPDATE` prevents this. The second request waits at that line until the first commits,
-then reads the new status. See [`FOR UPDATE`](../src/chaospay/payments.py#L201).
+then reads the new status. See [`FOR UPDATE`](../src/chaospay/payments.py#L206).
 
 ### Idempotency
 
@@ -96,7 +96,7 @@ See [`def verify`](../src/chaospay/signing.py#L27).
 
 Server-side request forgery means tricking a server into making a request for you, often to something
 only it can reach, such as a cloud metadata service. Any feature where a user supplies a URL is at risk.
-See [`def check_url`](../src/chaospay/egress.py#L34).
+See [`def check_url`](../src/chaospay/egress.py#L43).
 
 ### Percentiles
 
@@ -146,17 +146,18 @@ Idempotency-Key: order-001:capture
 
 ### Into the API
 
-3. [`class RequestContextMiddleware`](../src/chaospay/api/middleware.py#L19) runs first, because it was added last
-   ([`app.add_middleware(RequestContextMiddleware)`](../src/chaospay/api/app.py#L96)). It picks a request id, which
-   every log line written during this request will carry.
-4. [`class BodyLimitMiddleware`](../src/chaospay/api/middleware.py#L53) reads the body and stops at 3 MB, before
+3. [`class RequestContextMiddleware`](../src/chaospay/api/middleware.py#L19) runs early
+   ([`app.add_middleware(RequestContextMiddleware)`](../src/chaospay/api/app.py#L98)). It picks a request id, which
+   every log line written during this request will carry, and turns any unexpected error into a plain 500. Only the
+   security headers wrap around it, because the middleware added last runs first.
+4. [`class BodyLimitMiddleware`](../src/chaospay/api/middleware.py#L65) reads the body and stops at 3 MB, before
    anything tries to parse it.
 5. FastAPI matches [`async def capture_payment`](../src/chaospay/api/payments.py#L140). Its parameter types make FastAPI
    do three things first:
    - `payment_id: UUID` rejects anything that is not a UUID.
-   - `CurrentMerchant` calls [`async def current_merchant`](../src/chaospay/api/deps.py#L30), which hashes the API key and
+   - `CurrentMerchant` calls [`async def current_merchant`](../src/chaospay/api/deps.py#L31), which hashes the API key and
      looks up the hash ([`WHERE api_key_hash = $1`](../src/chaospay/merchants.py#L67)). The key itself is never stored.
-   - `IdempotencyKey` calls [`def idempotency_key`](../src/chaospay/api/deps.py#L46), which insists on a sensible header.
+   - `IdempotencyKey` calls [`def idempotency_key`](../src/chaospay/api/deps.py#L47), which insists on a sensible header.
 6. [`return (await payments.capture(conn, merchant.id, payment_id)).to_json()`](../src/chaospay/api/payments.py#L148) is wrapped in
    a function named `operation`. It is only *defined* here. Something else decides whether to run it.
 7. [`async def _run_command`](../src/chaospay/api/payments.py#L22) asks for a fault first.
@@ -180,13 +181,13 @@ Idempotency-Key: order-001:capture
 
 ### Moving the money
 
-12. [`payment = await _lock(conn, merchant_id, payment_id)`](../src/chaospay/payments.py#L138) runs
+12. [`payment = await _lock(conn, merchant_id, payment_id)`](../src/chaospay/payments.py#L143) runs
     `SELECT ... FOR UPDATE`. Other requests for this payment, with any key, now queue here. The query also
     filters by merchant, so another shop's payment looks exactly like one that does not exist.
-13. [`check_action(payment.status, Action.CAPTURE)`](../src/chaospay/payments.py#L139): `authorised` allows it. If it did not,
+13. [`check_action(payment.status, Action.CAPTURE)`](../src/chaospay/payments.py#L144): `authorised` allows it. If it did not,
     this would raise a `DomainError`, the savepoint would undo the work, and
     [`except DomainError as error`](../src/chaospay/idempotency.py#L61) would save the 409 as the answer for this key.
-14. [`kind="capture"`](../src/chaospay/payments.py#L142) posts to the ledger: one `ledger_transactions` row and four entries.
+14. [`kind="capture"`](../src/chaospay/payments.py#L147) posts to the ledger: one `ledger_transactions` row and four entries.
 
     | Account | Debit | Credit | Meaning |
     |---|---:|---:|---|
@@ -197,10 +198,10 @@ Idempotency-Key: order-001:capture
 
     The trigger [`CREATE TRIGGER ledger_entries_same_transaction`](../src/chaospay/migrations/0002_ledger.sql#L69) checks each
     entry as it goes in. The balance check waits for the commit.
-15. [`captured = await _update(conn, payment, status=Status.CAPTURED`](../src/chaospay/payments.py#L148) changes the row and moves
+15. [`captured = await _update(conn, payment, status=Status.CAPTURED`](../src/chaospay/payments.py#L153) changes the row and moves
     it to version 3. The trigger [`CREATE FUNCTION enforce_payment_transition`](../src/chaospay/migrations/0001_payments.sql#L60)
     checks the move again, trusting nothing from Python.
-16. [`await _emit(conn, captured, "payment.captured")`](../src/chaospay/payments.py#L149) writes the event to `outbox_events`.
+16. [`await _emit(conn, captured, "payment.captured")`](../src/chaospay/payments.py#L154) writes the event to `outbox_events`.
     Nothing is sent yet.
 
 ### Committing
@@ -223,21 +224,21 @@ connection drops here, the shop must retry, and only the key prevents a second c
 
 This happens in another process, usually within a quarter of a second.
 
-21. [`async def run(self, stop`](../src/chaospay/worker.py#L76) loops: recover, dispatch, claim, deliver.
+21. [`async def run(self, stop`](../src/chaospay/worker.py#L81) loops: recover, dispatch, claim, deliver.
 22. [`async def dispatch`](../src/chaospay/outbox.py#L79) finds the event and creates a `webhook_deliveries` row. This is where
     webhook chaos would add a duplicate or a delay ([`def plan_deliveries`](../src/chaospay/outbox.py#L32)).
-23. [`async def claim`](../src/chaospay/worker.py#L164) takes the delivery. `FOR UPDATE ... SKIP LOCKED` passes over rows that
+23. [`async def claim`](../src/chaospay/worker.py#L169) takes the delivery. `FOR UPDATE ... SKIP LOCKED` passes over rows that
     other workers hold, so workers never wait for each other. It sets a lease and **commits before sending**, so no
     transaction stays open during the HTTP call.
-24. [`async def _send`](../src/chaospay/worker.py#L244) signs the body, checks the URL against the allowlist, resolves the name,
+24. [`async def _send`](../src/chaospay/worker.py#L249) signs the body, checks the URL against the allowlist, resolves the name,
     and connects to that exact address.
 25. The shop receives it in [`def handle_webhook`](../shops/correct.py#L109): check the signature, remember the event id, and
     apply the change only if the version is newer.
-26. [`WHERE id = $1 AND lease_token = $2 RETURNING true`](../src/chaospay/worker.py#L317) records the result, but only if this worker
+26. [`WHERE id = $1 AND lease_token = $2 RETURNING true`](../src/chaospay/worker.py#L322) records the result, but only if this worker
     still holds the lease.
 
 If the worker dies between steps 24 and 26, the lease runs out,
-[`async def recover_expired_leases`](../src/chaospay/worker.py#L132) puts the delivery back, and the shop hears the event
+[`async def recover_expired_leases`](../src/chaospay/worker.py#L137) puts the delivery back, and the shop hears the event
 again. That is at-least-once delivery.
 
 ## 4. Ten small changes to try
@@ -253,7 +254,7 @@ uv sync
 Undo an experiment with `git restore .`, plus `git clean -i` if you added files. Editing code moves lines, so
 `test_docs.py` may start failing. `uv run python scripts/update_doc_links.py` repairs the links.
 
-**1. Remove the lock.** Delete [`FOR UPDATE`](../src/chaospay/payments.py#L201) from the query in `_lock`. Predict what breaks, then run
+**1. Remove the lock.** Delete [`FOR UPDATE`](../src/chaospay/payments.py#L206) from the query in `_lock`. Predict what breaks, then run
 `uv run pytest tests/integration/test_payments.py`.
 *Look for:* two tests fail. Which layer catches the double capture, now that Python cannot? Then think harder about two
 refunds of 300 at the same moment. Both read "nothing refunded yet" and both write 300. The customer gets 600 back, the
@@ -289,7 +290,7 @@ about: with a refund key made only from the order reference, what happens to a s
 finish when the rate is 100%?
 
 **7. Filter payments by status.** Support `GET /v1/payments?status=captured`. Change
-[`async def list_for_merchant`](../src/chaospay/payments.py#L103) and [`async def list_payments`](../src/chaospay/api/payments.py#L189). Use
+[`async def list_for_merchant`](../src/chaospay/payments.py#L108) and [`async def list_payments`](../src/chaospay/api/payments.py#L189). Use
 the `Status` enum as the parameter type, so bad values get a 422. Write a test.
 
 **8. Change the jitter.** Make [`def backoff_s`](../src/chaospay/worker.py#L52) use *full* jitter: anywhere from 0 to the ceiling.
@@ -423,8 +424,9 @@ The version number in each payload lets them.
 
 **25. How do you prevent SSRF?**
 With an allowlist of hosts, checked at registration and before every send. The name is resolved once and the connection goes to
-that address, which defeats DNS rebinding. Redirects are off, link-local addresses are always refused, and the time and
-response size are limited.
+that address, which defeats DNS rebinding. Redirects are off, link-local and known cloud metadata addresses are always
+refused, and the time and response size are limited. Connections are not reused, because the HTTP client pools them by
+address: a certificate checked for one host would otherwise vouch for another host on the same address.
 
 **26. Why is the timestamp part of the signature?**
 Without it, anyone who captures one valid webhook can send it again forever. The receiver rejects old timestamps, and
