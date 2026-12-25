@@ -215,3 +215,7 @@ and the raw output. To run it yourself:
 - The dashboard has one shared admin token and no login rate limit.
 - One API process is overloaded somewhere between 8 and 32 busy clients on the hardware above.
 - The ledger check reads every entry, so it slows down as the ledger grows.
+
+## License
+
+[MIT](LICENSE)

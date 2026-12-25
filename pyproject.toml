@@ -3,6 +3,7 @@ name = "chaospay"
 version = "0.1.0"
 description = "A self-hosted fake payment gateway that misbehaves on purpose."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "asyncpg>=0.30",
