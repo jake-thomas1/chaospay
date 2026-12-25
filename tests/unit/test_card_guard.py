@@ -1,3 +1,6 @@
+import random
+from uuid import UUID
+
 import pytest
 
 from chaospay.api.schemas import reject_card_numbers
@@ -19,3 +22,11 @@ def test_timestamps_are_fine(timestamp: int) -> None:
 
 def test_a_number_failing_the_checksum_is_fine() -> None:
     assert reject_card_numbers("4242424242424241")
+
+
+def test_random_uuids_are_fine() -> None:
+    source = random.Random(1)
+    for _ in range(20_000):
+        value = UUID(int=source.getrandbits(128), version=4)
+        assert reject_card_numbers(f"order-{value.hex}")
+        assert reject_card_numbers(str(value))

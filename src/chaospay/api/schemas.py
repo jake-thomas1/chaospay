@@ -8,9 +8,15 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, mo
 
 from chaospay.chaos import SCENARIOS, Profile
 
-# 13 to 19 digits starting 2-6, as every major card network does. The leading digit
-# matters: without it, references built from millisecond timestamps would be refused.
-_CARD_LIKE = re.compile(r"(?<!\d)[2-6](?:[ .:_-]?\d){12,18}(?!\d)")
+# What a pasted card number looks like: 13 to 19 digits starting 2-6, either unbroken or in
+# the groups printed on cards (4-4-4-4 or 4-6-5). It must stand alone. Matching digits inside
+# longer words would refuse about one in a thousand order references made from random UUIDs,
+# and any leading digit would refuse references made from timestamps.
+_CARD_LIKE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:[2-6]\d{12,18}|[2-6]\d{3}([ .:_-])\d{4}\1\d{4}\1\d{4}|3\d{3}([ .:_-])\d{6}\2\d{5})"
+    r"(?![A-Za-z0-9])"
+)
 MAX_AMOUNT = 100_000_000_000
 
 

@@ -35,6 +35,9 @@ for ((round = 1; round <= rounds; round++)); do
   for concurrency in 1 8 32; do
     printf '\nRound %s: ' "$round"
     compose run --rm --no-TTY --no-deps runner loadtest \
-      --concurrency "$concurrency" --duration "$duration" --warmup 1 2>/dev/null
+      --concurrency "$concurrency" --duration "$duration" --warmup 1 || {
+        echo "Stopped: this measurement had errors, so its figures are not valid." >&2
+        exit 1
+      }
   done
 done
